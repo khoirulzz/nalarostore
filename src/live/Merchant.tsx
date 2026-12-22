@@ -1,3 +1,4 @@
+import { ThemePicker } from "./ThemePicker";
 import { CategoryField, BannerEditor } from "./DisplayFields";
 import { AdminModal } from "./AdminStore";
 import { MediaImage } from "../components/MediaImage";
@@ -1784,6 +1785,8 @@ function StoreSettings({
       pickup_enabled: f.has("pickup_enabled"),
       delivery_enabled: f.has("delivery_enabled"),
       hero_image_url: f.get("hero_image_url") || null,
+      theme_key: f.get("theme_key"),
+      theme_options: JSON.parse(String(f.get("theme_options"))),
       banners: JSON.parse(String(f.get("banners") || "[]")),
       logo_url: f.get("logo_url") || null,
       qris_media_key:
@@ -2015,6 +2018,7 @@ function StoreSettings({
           key={rev}
           onSubmit={save}
         >
+          <ThemePicker sid={sid} settings={value.settings}/>
           <h2>
             <Icon name="box" size={20} /> Identitas toko
           </h2>
@@ -2040,14 +2044,6 @@ function StoreSettings({
           <label>
             Judul etalase
             <input name="hero_title" defaultValue={value.settings.hero_title} />
-          </label>
-          <label>
-            Warna utama
-            <input
-              name="accent"
-              type="color"
-              defaultValue={value.settings.accent}
-            />
           </label>
           <label>
             Link foto etalase

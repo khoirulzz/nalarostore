@@ -218,6 +218,7 @@ export async function handleAPI(
         accent: store.accent,
         hero_title: store.hero_title,
         banners: store.banners,
+        theme_options: store.theme_options,
         hero_image_url: store.hero_image_url,
         logo_url: store.logo_url,
         opening_hours: store.opening_hours,

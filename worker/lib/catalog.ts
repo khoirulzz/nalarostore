@@ -1,4 +1,5 @@
 import { icons } from "../../shared/category-icons";
+import {themeKeys,photoShapes} from "../../shared/store-themes";
 import { z } from "zod";
 import type { DB } from "./db";
 import { assert, body, id, json, money, safeURL, slug } from "./security";
@@ -38,6 +39,8 @@ const productSchema = z
     return new Set(ids).size === ids.length;
   }, "Setiap varian harus memiliki ID yang berbeda.");
 export const settingsSchema = z.object({
+  theme_key:z.enum(themeKeys).optional(),
+  theme_options:z.object({photo:z.enum(photoShapes),compact:z.boolean(),pattern:z.boolean()}).partial().optional(),
   store_name: z.string().trim().min(2).max(120).optional(),
   store_description: z.string().max(10000).optional(),
   contact_phone: z.string().max(30).default(""),
@@ -193,11 +196,11 @@ export async function catalogRoutes(
   if (resource === "settings" && request.method === "GET")
     return json({
       settings: (
-        await db.query("SELECT * FROM store_settings WHERE store_id=$1", [sid])
+        await db.query("SELECT ss.*, s.theme_key FROM store_settings ss JOIN stores s ON s.id=ss.store_id WHERE ss.store_id=$1", [sid])
       )[0],
     });
   if (resource === "settings" && request.method === "PUT") {
-    const { store_name, store_description, ...c } = await body(
+    const { store_name, store_description, theme_key, ...c } = await body(
       request,
       settingsSchema,
     );
@@ -219,10 +222,10 @@ export async function catalogRoutes(
         "QRIS bukan milik toko ini.",
       );
     await db.tx(async (tx) => {
-      if (store_name !== undefined || store_description !== undefined)
+      if (store_name !== undefined || store_description !== undefined || theme_key !== undefined)
         await tx.query(
-          "UPDATE stores SET name=COALESCE($2,name),description=COALESCE($3,description),updated_at=now() WHERE id=$1",
-          [sid, store_name ?? null, store_description ?? null],
+          "UPDATE stores SET name=COALESCE($2,name),description=COALESCE($3,description),theme_key=COALESCE($4,theme_key),updated_at=now() WHERE id=$1",
+          [sid, store_name ?? null, store_description ?? null,theme_key ?? null],
         );
       const columns = Object.keys(c);
       await tx.query(
@@ -230,7 +233,7 @@ export async function catalogRoutes(
         [
           sid,
           ...Object.values(c).map((value) =>
-            Array.isArray(value) ? JSON.stringify(value) : value,
+            value !== null && typeof value === "object" ? JSON.stringify(value) : value,
           ),
         ],
       );

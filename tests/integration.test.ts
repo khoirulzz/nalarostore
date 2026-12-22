@@ -184,6 +184,23 @@ describe("Storefront display", () => {
     expect(other.body.settings.category_icons).toEqual({});
     expect(other.body.settings.banners).toEqual([]);
   });
+  it("saves store styling separately from the catalog and rejects invalid presets", async () => {
+    const url = `/api/merchant/stores/${storeA}/settings`;
+    const original = (await request(url, "GET", undefined, cookieA)).body.settings;
+    expect(original.theme_key).toBe("atelier");
+    const options = { photo: "portrait", compact: true, pattern: false };
+    const next = { ...original, theme_key: "rona", theme_options: options, accent: "#88425a" };
+    expect((await request(url, "PUT", next, cookieA)).status).toBe(200);
+    expect((await request(url, "PUT", { ...next, theme_key: "bogus" }, cookieA)).status).toBe(400);
+    expect((await request(url, "PUT", { ...next, theme_options: {photo:"bogus"} }, cookieA)).status).toBe(400);
+    const shop = (await request("/api/public/stores/toko-alfa")).body;
+    expect(shop.store.theme_key).toBe("rona");
+    expect(shop.settings.theme_options).toEqual(options);
+    expect(shop.settings.banners).toEqual(original.banners);
+    const other = await request(`/api/merchant/stores/${storeB}/settings`, "GET", undefined, cookieB);
+    expect(other.body.settings.theme_key).toBe("atelier");
+    expect((await request(url, "PUT", original, cookieA)).status).toBe(200);
+  });
   it("rejects untrusted banner images", async () => {
     const result = await request(`/api/merchant/stores/${storeA}/settings`, "PUT", {
       banners: [{ label:"Promo", title:"Baru", category:"", image:"javascript:alert(1)" }]

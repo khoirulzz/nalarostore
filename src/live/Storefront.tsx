@@ -46,6 +46,9 @@ import {
 } from "./storefront/model";
 import "./storefront/storefront.css";
 import "./storefront/market.css";
+import "./storefront/theme.css";
+import {themeKeys, themeKey} from "../../shared/store-themes";
+import {themes,preset,savedLook,previewLook} from "./storefront/themes";
 const AuthDrawer = lazy(() =>
   import("./Auth").then((m) => ({ default: m.AuthDrawer })),
 );
@@ -77,6 +80,7 @@ export function LiveStore({
         : "/api/public/stores/" + slug;
   const path = location.pathname.slice(base.length) || "/",
     isTracking = path.startsWith("/track/");
+  const [trial,setTrial]=useState(()=>demo||preview?previewLook(location.search):null);
   const [revision, setRevision] = useState(0),
     [searchOpen, setSearchOpen] = useState(false),
     [authOpen, setAuthOpen] = useState(false),
@@ -349,6 +353,8 @@ export function LiveStore({
   const s = shop.value.settings,
     store = shop.value.store,
     count = lines.reduce((n, l) => n + l.quantity, 0);
+  const look=trial??savedLook(store.theme_key,s);
+  const theme=themes[look.key];
   const found = path.startsWith("/product/")
     ? all.find((p) => p.slug === path.slice("/product/".length))
     : null;
@@ -358,11 +364,18 @@ export function LiveStore({
   ).href;
   return (
     <div
+      data-theme={look.key}
+      data-pattern={String(look.options.pattern)}
+      data-photo={look.options.photo}
+      data-compact={String(look.options.compact)}
       className={`storefront live-store sf-store ${demo ? "sf-demo-fashion" : ""} ${found ? "sf-has-buybar" : ""} ${path === "/cart" && items.length ? "sf-has-cartbar" : ""} ${notice ? "sf-has-toast" : ""} ${authOpen || searchOpen || quickProduct ? "sf-overlay-open" : ""}`}
       style={
         {
-          "--store-accent": s.accent,
-          "--store-on-accent": accentForeground(s.accent),
+          "--store-accent": look.accent,
+          "--store-on-accent": accentForeground(look.accent),
+          "--sf-paper":theme.paper,
+          "--nt-mark":theme.highlight,
+          "--nt-radius":theme.radius+"px",
         } as CSSProperties
       }
     >
@@ -372,6 +385,9 @@ export function LiveStore({
       {demo && (
         <div className="sf-demo-banner">
           <span>Demo Nalaro Fashion</span>
+          <select aria-label="Coba tema" value={look.key} onChange={e=>setTrial(preset(themeKey(e.target.value)))}>
+          {themeKeys.map(k=><option key={k} value={k}>Tema · {themes[k].name}</option>)}
+          </select>
           <span>10 produk contoh · Checkout simulasi</span>
           <Link to="/">
             Tentang Nalaro <Icon name="arrow-up-right" size={13} />

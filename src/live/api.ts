@@ -102,6 +102,7 @@ export type User = {
   admin: boolean;
 };
 export type Store = {
+  theme_key?: string;
   pilot_until?: string | null;
   umkm_activated_at?: string | null;
   owner_email?: string;
@@ -150,6 +151,8 @@ export type Banner = {
   category: string;
 };
 export type Settings = {
+  theme_key?: string;
+  theme_options?: Partial<import("../../shared/store-themes").ThemeOptions>;
   banners?: Banner[];
   contact_phone: string;
   pickup_address: string;
