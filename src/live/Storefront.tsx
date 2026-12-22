@@ -552,7 +552,12 @@ export function LiveStore({
           />
         ) : path === "/" ? (
           <>
-            <PromoBanner settings={s} name={store.name} base={base} products={all} />
+            <PromoBanner
+              settings={s}
+              name={store.name}
+              base={base}
+              products={all}
+            />
             <section className="store-shell store-section sf-home-products">
               <div className="store-section-head">
                 <div>
@@ -580,37 +585,6 @@ export function LiveStore({
                 </div>
               )}
             </section>
-            <section className="sf-store-info">
-              <div className="store-shell">
-                {s.opening_hours && (
-                  <div>
-                    <Icon name="clock" size={23} />
-                    <span>
-                      <small>Jam toko</small>
-                      {s.opening_hours}
-                    </span>
-                  </div>
-                )}
-                {s.pickup_enabled && (
-                  <div>
-                    <Icon name="map-pin" size={23} />
-                    <span>
-                      <small>Ambil di toko</small>
-                      {s.pickup_address || "Hubungi toko untuk lokasi"}
-                    </span>
-                  </div>
-                )}
-                {s.contact_phone && (
-                  <a href={`tel:${s.contact_phone.replace(/[^+0-9]/g, "")}`}>
-                    <Icon name="phone" size={23} />
-                    <span>
-                      <small>Hubungi toko</small>
-                      {s.contact_phone}
-                    </span>
-                  </a>
-                )}
-              </div>
-            </section>
           </>
         ) : (
           <section className="store-shell store-section sf-empty">
@@ -621,45 +595,94 @@ export function LiveStore({
           </section>
         )}
       </main>
-      <footer className="store-footer">
-        <div className="store-shell store-footer-grid">
-          <div>
-            <h2>{store.name}</h2>
-            <p>{store.description}</p>
-            {s.contact_phone && (
-              <a
-                className="sf-footer-contact"
-                href={`tel:${s.contact_phone.replace(/[^+0-9]/g, "")}`}
-              >
-                Hubungi toko <Icon name="arrow-up-right" size={17} />
-              </a>
-            )}
+      <footer className="shop-end">
+        {(s.opening_hours?.trim() ||
+          s.pickup_enabled ||
+          s.delivery_enabled ||
+          s.contact_phone?.trim()) && (
+          <section aria-label="Layanan toko" className="shop-services">
+            <dl className="store-shell">
+              {s.opening_hours?.trim() && (
+                <div>
+                  <dt>
+                    <Icon name="clock" />
+                    Jam buka
+                  </dt>
+                  <dd>{s.opening_hours.trim()}</dd>
+                </div>
+              )}
+              {s.pickup_enabled && (
+                <div>
+                  <dt>
+                    <Icon name="map-pin" />
+                    Ambil di toko
+                  </dt>
+                  <dd>
+                    {s.pickup_address?.trim() || "Tanyakan lokasi ke toko"}
+                  </dd>
+                </div>
+              )}
+              {s.delivery_enabled && (
+                <div>
+                  <dt>
+                    <Icon name="truck" />
+                    Pengiriman
+                  </dt>
+                  <dd>Kurir toko</dd>
+                </div>
+              )}
+              {s.contact_phone?.trim() && (
+                <div>
+                  <dt>
+                    <Icon name="phone" />
+                    Hubungi toko
+                  </dt>
+                  <dd>
+                    <a href={`tel:${s.contact_phone.replace(/[^+0-9]/g, "")}`}>
+                      {s.contact_phone} <Icon name="arrow-up-right" size={14} />
+                    </a>
+                  </dd>
+                </div>
+              )}
+            </dl>
+          </section>
+        )}
+        <div className="store-shell shop-end-body">
+          <div className="shop-signature">
+            <h2>
+              <Link to={base + "/"}>{store.name}</Link>
+            </h2>
+            {store.description && <p>{store.description}</p>}
           </div>
-          <div>
-            <b>Belanja di sini</b>
+          <nav aria-label="Belanja">
+            <h3>Belanja</h3>
             <Link to={base + "/catalog"}>Katalog produk</Link>
             <Link to={base + "/wishlist"}>Produk tersimpan</Link>
-            <Link to={base + "/cart"}>Keranjang belanja</Link>
-          </div>
-          <div>
-            <b>Informasi toko</b>
-            <p>{s.opening_hours}</p>
-            <p>
-              {s.pickup_enabled ? "Ambil di toko tersedia." : ""}
-              {s.delivery_enabled ? " Kurir toko tersedia." : ""}
-            </p>
+            <Link to={base + "/cart"}>Keranjang</Link>
+          </nav>
+          <div className="shop-help">
+            <h3>Informasi</h3>
             <details>
-              <summary>Kebijakan toko</summary>
-              <p className="pre-line">
+              <summary>
+                Kebijakan toko <Icon name="chevron-down" size={16} />
+              </summary>
+              <p>
                 {s.policies ||
                   "Hubungi toko untuk informasi produk, pembayaran, dan pengiriman."}
               </p>
             </details>
           </div>
         </div>
-        <div className="store-shell store-footer-bottom">
-          <span>© {store.name}</span>
-          <a href="https://nalaro.store">Powered by Nalaro Store ↗</a>
+        <div className="shop-colophon">
+          <div className="store-shell">
+            <span>
+              © {new Date().getFullYear()} {store.name}
+            </span>
+            <a href="https://nalaro.store">
+              Didukung oleh <strong>Nalaro Store</strong>{" "}
+              <Icon name="arrow-up-right" size={14} />
+            </a>
+          </div>
         </div>
       </footer>
       {demo
@@ -733,4 +756,3 @@ export function LiveStore({
     </div>
   );
 }
-
