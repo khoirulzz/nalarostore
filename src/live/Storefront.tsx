@@ -44,6 +44,7 @@ import {
   type CartLine,
 } from "./storefront/model";
 import "./storefront/storefront.css";
+import "./storefront/market.css";
 const AuthDrawer = lazy(() =>
   import("./Auth").then((m) => ({ default: m.AuthDrawer })),
 );
@@ -465,13 +466,13 @@ export function LiveStore({
             </Link>
           </nav>
         </div>
+      </header>
+      <main id="store-content" tabIndex={-1}>
         {path === "/" && (
           <div className="store-shell">
             <CategoryRail products={all} base={base} />
           </div>
         )}
-      </header>
-      <main id="store-content" tabIndex={-1}>
         {demo && path === "/complete" ? (
           demo.completion
         ) : path === "/checkout" ? (
@@ -576,7 +577,6 @@ export function LiveStore({
             <section className="store-shell store-section sf-home-products">
               <div className="store-section-head">
                 <div>
-                  <p className="sf-eyebrow">Dari koleksi kami</p>
                   <h2>Pilihan toko</h2>
                 </div>
                 <Link to={base + "/catalog"}>

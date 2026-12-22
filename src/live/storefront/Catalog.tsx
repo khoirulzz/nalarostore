@@ -1,3 +1,4 @@
+import { CategoryArt } from "./CategoryArt";
 import { useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Icon } from "../../components/Icon";
@@ -37,6 +38,7 @@ export function CategoryRail({
                 : base + "/catalog") + (next.size ? "?" + next : "")
             }
           >
+            <CategoryArt name={category} />
             {category || "Semua"}
           </Link>
         );

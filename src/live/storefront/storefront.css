@@ -395,17 +395,6 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 34px 24px;
 }
-@media (min-width: 1024px) {
-  .live-store .sf-featured-grid > :first-child {
-    grid-column: span 2;
-  }
-  .live-store .sf-featured-grid > :first-child .product-image {
-    aspect-ratio: 8/5;
-  }
-  .live-store .sf-featured-grid > :first-child .sf-quick-add {
-    top: auto;
-  }
-}
 .live-store .sf-store-info {
   padding: 32px 0;
   border-block: 1px solid var(--sf-line);

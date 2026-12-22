@@ -79,7 +79,7 @@ export function ProductTile({
           <span>{p.category}</span>
           <h3>{p.name}</h3>
           <p>
-            {p.variants.length > 1 ? "Mulai dari " : ""}
+            {p.variants.length > 1 && <small>Mulai dari </small>}
             {rupiah(catalogPrice(p))}
           </p>
         </div>
