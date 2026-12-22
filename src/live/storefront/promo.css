@@ -1,0 +1,196 @@
+.ns-banner {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 14px;
+  width: var(--sf-width);
+  margin: 10px auto 0;
+  height: clamp(154px, 16vw, 194px);
+  touch-action: pan-y pinch-zoom;
+  background: var(--sf-strong);
+}
+.ns-slide {
+  --tone: var(--sf-strong);
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  background: var(--tone);
+  color: white;
+  transition: opacity 0.5s;
+}
+.ns-slide:nth-child(2n) {
+  --tone: color-mix(in srgb, var(--store-accent) 38%, #442142);
+}
+.ns-slide:nth-child(3n) {
+  --tone: color-mix(in srgb, var(--store-accent) 40%, #84321a);
+}
+.ns-banner a.ns-slide {
+  color: white;
+}
+.ns-slide.current {
+  opacity: 1;
+  z-index: 1;
+  pointer-events: auto;
+}
+.ns-slide img {
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 60%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 12%;
+  transform: scale(1.055);
+  transition: transform 6s linear;
+}
+.ns-slide.current img {
+  transform: none;
+}
+.ns-slide:before,
+.ns-slide:after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: linear-gradient(104deg, var(--tone) 42%, transparent 64%);
+}
+.ns-slide:after {
+  background: url(/images/kawung.svg);
+  mask-image: linear-gradient(
+    90deg,
+    #000,
+    transparent 26%,
+    #000 43%,
+    transparent 63%
+  );
+  opacity: 0.72;
+}
+.ns-slide > div {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  justify-content: center;
+  height: 100%;
+  padding-left: 5%;
+  width: 53%;
+  gap: 6px;
+}
+.ns-slide > div > span {
+  font-weight: 800;
+  text-transform: uppercase;
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  color: #ffda89;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ns-slide strong {
+  font:
+    800 clamp(24px, 3vw, 36px)/1.12 Manrope,
+    sans-serif;
+  letter-spacing: -0.04em;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ns-slide b {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 3px;
+  background: #ffda89;
+  color: #301b20;
+  padding: 6px 14px;
+  border-radius: 40px;
+  font-size: 13px;
+}
+.ns-controls {
+  position: absolute;
+  z-index: 3;
+  right: 14px;
+  bottom: 10px;
+  background: #25151dcf;
+  color: white;
+  border-radius: 24px;
+  display: flex;
+  align-items: center;
+  padding: 0 3px;
+}
+.ns-controls button {
+  background: transparent;
+  color: inherit;
+  border: 0;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 34px;
+}
+.ns-controls span {
+  background: white;
+  border-radius: 10px;
+  width: 7px;
+  height: 7px;
+  opacity: 0.78;
+  transition: width 0.2s;
+}
+.ns-controls [aria-current] span {
+  background: #ffda89;
+  width: 18px;
+  opacity: 1;
+}
+.live-store.sf-store .ns-banner :focus-visible {
+  outline: 2px solid #ffda89;
+  outline-offset: -3px;
+}
+@media (max-width: 767px) {
+  .ns-banner {
+    height: clamp(132px, 35vw, 156px);
+  }
+  .ns-slide > div {
+    padding-left: 14px;
+    width: 59%;
+    gap: 4px;
+  }
+  .ns-slide strong {
+    font-size: clamp(17px, 4.7vw, 24px);
+    -webkit-line-clamp: 3;
+  }
+  .ns-slide > div > span {
+    font-size: 10px;
+  }
+  .ns-slide b {
+    font-size: 11px;
+    padding: 5px 10px;
+  }
+  .ns-slide img {
+    width: 56%;
+    object-position: 65% 15%;
+  }
+  .ns-slide:before {
+    background: linear-gradient(96deg, var(--tone) 46%, transparent 76%);
+  }
+  .ns-controls {
+    right: 6px;
+    bottom: 5px;
+  }
+  .ns-controls button {
+    width: 26px;
+    height: 29px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ns-slide,
+  .ns-slide img,
+  .ns-controls span {
+    transition: none;
+    transform: none;
+  }
+}

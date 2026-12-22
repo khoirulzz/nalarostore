@@ -131,6 +131,7 @@ beforeAll(async () => {
       "POST",
       {
         slug: "kaos-alfa",
+        category_icon: "kaos",
         name: "Kaos Alfa",
         price_idr: 120000,
         status: "active",
@@ -149,6 +150,7 @@ beforeAll(async () => {
     "PUT",
     {
       pickup_address: "Jalan Toko Nomor 1",
+      banners: [{label:"Promo", title:"Kaos terbaru", category:"Produk",image:""}],
       bank_details: "Bank Test 123456789 atas nama Toko Alfa",
       pickup_enabled: true,
       contact_phone: "081234567890",
@@ -171,6 +173,23 @@ beforeAll(async () => {
 afterAll(async () => {
   await db?.client.end();
   await pg?.stop();
+});
+describe("Storefront display", () => {
+  it("returns category art and slides scoped to the seller", async () => {
+    const shop = await request("/api/public/stores/toko-alfa");
+    expect(shop.body.settings.banners[0].title).toBe("Kaos terbaru");
+    const list = await request("/api/public/stores/toko-alfa/products");
+    expect(list.body.products[0].category_icon).toBe("kaos");
+    const other = await request(`/api/merchant/stores/${storeB}/settings`, "GET", undefined, cookieB);
+    expect(other.body.settings.category_icons).toEqual({});
+    expect(other.body.settings.banners).toEqual([]);
+  });
+  it("rejects untrusted banner images", async () => {
+    const result = await request(`/api/merchant/stores/${storeA}/settings`, "PUT", {
+      banners: [{ label:"Promo", title:"Baru", category:"", image:"javascript:alert(1)" }]
+    }, cookieA);
+    expect(result.status).toBe(400);
+  });
 });
 describe("Phase 1 identity & tenancy", () => {
   it("accepts Firebase identity, ignores legacy cookies, and disables password routes", async () => {

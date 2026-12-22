@@ -168,6 +168,26 @@ export const fashionStore: Store = {
 };
 export const fashionSettings: Settings = {
   accent: "#6e392d",
+  banners: [
+    {
+      label: "Selamat datang",
+      title: "Batik, untuk setiap cerita.",
+      image: existing("hero"),
+      category: "",
+    },
+    {
+      label: "Koleksi baru",
+      title: "Kebaya untuk hari istimewa",
+      image: existing("kebaya"),
+      category: "Kebaya",
+    },
+    {
+      label: "Pilihan toko",
+      title: "Sarung batik khas Nusantara",
+      image: photo("sarung-sogan"),
+      category: "Sarung Batik",
+    },
+  ],
   hero_title: "Batik, untuk setiap cerita.",
   hero_image_url: existing("hero"),
   logo_url: null,

@@ -38,7 +38,12 @@ export function CategoryRail({
                 : base + "/catalog") + (next.size ? "?" + next : "")
             }
           >
-            <CategoryArt name={category} />
+            <CategoryArt
+              name={category}
+              icon={
+                products.find((p) => p.category === category)?.category_icon
+              }
+            />
             {category || "Semua"}
           </Link>
         );

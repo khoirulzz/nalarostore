@@ -1,3 +1,4 @@
+import { icons } from "../../shared/category-icons";
 import { z } from "zod";
 import type { DB } from "./db";
 import { assert, body, id, json, money, safeURL, slug } from "./security";
@@ -18,7 +19,8 @@ const productSchema = z
     name: z.string().min(2).max(160),
     description: z.string().max(10000).default(""),
     price_idr: money,
-    category: z.string().min(1).max(80).default("Produk"),
+    category_icon: z.enum(icons).nullable().optional(),
+    category: z.string().trim().min(1).max(80).default("Produk"),
     primary_image_url: safeURL.nullable().default(null),
     gallery: z
       .array(z.object({ url: safeURL, alt: z.string().max(300).default("") }))
@@ -50,6 +52,17 @@ export const settingsSchema = z.object({
     .string()
     .regex(/^#[a-fA-F0-9]{6}$/)
     .default("#171715"),
+  banners: z
+    .array(
+      z.object({
+        label: z.string().trim().max(24),
+        title: z.string().trim().min(1).max(60),
+        image: safeURL,
+        category: z.string().trim().max(80),
+      }),
+    )
+    .max(5)
+    .optional(),
   hero_title: z.string().max(200).default(""),
   hero_image_url: safeURL.nullable().default(null),
   logo_url: safeURL.nullable().default(null),
@@ -83,7 +96,7 @@ export async function publicStore(
 }
 export async function productList(db: DB, storeId: string, published = false) {
   const rows = await db.query(
-    `SELECT p.*,COALESCE((SELECT jsonb_agg(jsonb_build_object('id',v.id,'sku',v.sku,'option_label',v.option_label,'price_override_idr',v.price_override_idr,'image_url',v.image_url,'stock_qty',v.stock_qty,'reserved_qty',v.reserved_qty,'available_stock',v.stock_qty-v.reserved_qty,'status',v.status) ORDER BY v.option_label) FROM product_variants v WHERE v.store_id=p.store_id AND v.product_id=p.id ${published ? "AND v.status='active'" : ""}),'[]') AS variants FROM products p WHERE p.store_id=$1 ${published ? "AND p.status='active'" : ""} ORDER BY p.position,p.created_at DESC LIMIT 1000`,
+    `SELECT p.*,ss.category_icons ->> p.category AS category_icon,COALESCE((SELECT jsonb_agg(jsonb_build_object('id',v.id,'sku',v.sku,'option_label',v.option_label,'price_override_idr',v.price_override_idr,'image_url',v.image_url,'stock_qty',v.stock_qty,'reserved_qty',v.reserved_qty,'available_stock',v.stock_qty-v.reserved_qty,'status',v.status) ORDER BY v.option_label) FROM product_variants v WHERE v.store_id=p.store_id AND v.product_id=p.id ${published ? "AND v.status='active'" : ""}),'[]') AS variants FROM products p JOIN store_settings ss ON ss.store_id=p.store_id WHERE p.store_id=$1 ${published ? "AND p.status='active'" : ""} ORDER BY p.position,p.created_at DESC LIMIT 1000`,
     [storeId],
   );
   return rows;
@@ -188,7 +201,11 @@ export async function catalogRoutes(
       request,
       settingsSchema,
     );
-    for (const value of [c.logo_url, c.hero_image_url])
+    for (const value of [
+      c.logo_url,
+      c.hero_image_url,
+      ...(c.banners ?? []).map((b) => b.image),
+    ])
       if (value?.startsWith("/api/media/"))
         assert(
           value.startsWith(`/api/media/${sid}/`),
@@ -210,7 +227,12 @@ export async function catalogRoutes(
       const columns = Object.keys(c);
       await tx.query(
         `UPDATE store_settings SET ${columns.map((k, i) => `${k}=$${i + 2}`).join(",")} WHERE store_id=$1`,
-        [sid, ...Object.values(c)],
+        [
+          sid,
+          ...Object.values(c).map((value) =>
+            Array.isArray(value) ? JSON.stringify(value) : value,
+          ),
+        ],
       );
       await audit(tx, user.id, sid, "settings.update", "store", sid);
     });
@@ -225,7 +247,9 @@ export async function catalogRoutes(
         ])
       )[0];
       assert(
-        locked && ((user.admin && user.actingStoreId===sid) || locked.status !== "suspended"),
+        locked &&
+          ((user.admin && user.actingStoreId === sid) ||
+            locked.status !== "suspended"),
         423,
         "Toko dinonaktifkan admin.",
       );
@@ -354,6 +378,15 @@ export async function catalogRoutes(
           ],
         );
         await incrementUsage(tx, sid, "products", 1);
+      }
+      if (c.category_icon !== undefined) {
+        await tx.query(
+          `UPDATE store_settings SET category_icons = CASE WHEN $3::text IS NULL
+             THEN category_icons - $2::text
+             ELSE jsonb_set(category_icons, ARRAY[$2::text], to_jsonb($3::text)) END
+           WHERE store_id=$1`,
+          [sid, c.category, c.category_icon],
+        );
       }
       const existing = await tx.query(
         "SELECT * FROM product_variants WHERE store_id=$1 AND product_id=$2 ORDER BY id FOR UPDATE",

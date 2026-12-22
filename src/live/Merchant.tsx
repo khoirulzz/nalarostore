@@ -1,3 +1,4 @@
+import { CategoryField, BannerEditor } from "./DisplayFields";
 import { AdminModal } from "./AdminStore";
 import { MediaImage } from "../components/MediaImage";
 import { useEffect, useState, type FormEvent } from "react";
@@ -232,7 +233,10 @@ function Workspace() {
             </span>
             <span className="workspace-store-copy">
               <small className="workspace-store-context">Toko aktif</small>
-              <span className="workspace-current-store" title={store?.name || "Workspace"}>
+              <span
+                className="workspace-current-store"
+                title={store?.name || "Workspace"}
+              >
                 <strong>{store?.name || "Workspace"}</strong>
               </span>
             </span>
@@ -639,14 +643,32 @@ function Overview({ sid, store }: { sid: string; store: Store }) {
       ) : (
         value && (
           <>
-            <section className={"work-priorities " + (!value.summary.pending && !value.lowStock.length ? "is-clear" : "")}>
+            <section
+              className={
+                "work-priorities " +
+                (!value.summary.pending && !value.lowStock.length
+                  ? "is-clear"
+                  : "")
+              }
+            >
               <div className="work-priority-title">
-                <Icon name={!value.summary.pending && !value.lowStock.length ? "check" : "alert"} />
-                <span>{!value.summary.pending && !value.lowStock.length ? "Operasional aman" : "Perlu perhatian"}</span>
+                <Icon
+                  name={
+                    !value.summary.pending && !value.lowStock.length
+                      ? "check"
+                      : "alert"
+                  }
+                />
+                <span>
+                  {!value.summary.pending && !value.lowStock.length
+                    ? "Operasional aman"
+                    : "Perlu perhatian"}
+                </span>
               </div>
               {!value.summary.pending && !value.lowStock.length ? (
                 <p className="work-priority-empty">
-                  Tidak ada pesanan yang menunggu konfirmasi atau stok rendah saat ini.
+                  Tidak ada pesanan yang menunggu konfirmasi atau stok rendah
+                  saat ini.
                 </p>
               ) : (
                 <div className="priority-columns">
@@ -721,6 +743,7 @@ function Products({ sid }: { sid: string }) {
   if (editing !== false)
     return (
       <ProductEditor
+        products={value?.products ?? []}
         sid={sid}
         product={editing}
         done={() => {
@@ -827,11 +850,13 @@ const defaultVariant: Variant = {
   status: "active",
 };
 function ProductEditor({
+  products,
   sid,
   product,
   done,
 }: {
   sid: string;
+  products: Product[];
   product: Product | null;
   done: () => void;
 }) {
@@ -870,6 +895,9 @@ function ProductEditor({
           description: f.get("description"),
           price_idr: Number(f.get("price")),
           category: f.get("category"),
+          ...(f.has("category_icon")
+            ? { category_icon: f.get("category_icon") || null }
+            : {}),
           primary_image_url: image || null,
           gallery,
           status: f.get("status"),
@@ -1003,14 +1031,7 @@ function ProductEditor({
                 defaultValue={product?.price_idr || 0}
               />
             </label>
-            <label>
-              Kategori
-              <input
-                required
-                name="category"
-                defaultValue={product?.category || "Produk"}
-              />
-            </label>
+            <CategoryField product={product} products={products} />
           </div>
         </section>
         <section className="seller-editor-section seller-main-photo-section">
@@ -1763,6 +1784,7 @@ function StoreSettings({
       pickup_enabled: f.has("pickup_enabled"),
       delivery_enabled: f.has("delivery_enabled"),
       hero_image_url: f.get("hero_image_url") || null,
+      banners: JSON.parse(String(f.get("banners") || "[]")),
       logo_url: f.get("logo_url") || null,
       qris_media_key:
         qrisKey === undefined ? value?.settings.qris_media_key : qrisKey,
@@ -1884,8 +1906,7 @@ function StoreSettings({
         <details className="seller-domain-option">
           <summary>Gunakan alamat toko yang lebih singkat</summary>
           <p>
-            Alamat alternatif:{" "}
-            <strong>{store.slug}.nalaro.store</strong>
+            Alamat alternatif: <strong>{store.slug}.nalaro.store</strong>
           </p>
           <button
             type="button"
@@ -2035,6 +2056,7 @@ function StoreSettings({
               defaultValue={value.settings.hero_image_url || ""}
             />
           </label>
+          <BannerEditor initial={value.settings.banners ?? []} sid={sid} />
           <label>
             Link gambar logo
             <input
@@ -2177,7 +2199,10 @@ function Inventory({ sid }: { sid: string }) {
       <div className="seller-page-heading">
         <div>
           <h1>Riwayat stok</h1>
-          <p>Setiap perubahan stok tercatat, mulai dari stok awal hingga penjualan.</p>
+          <p>
+            Setiap perubahan stok tercatat, mulai dari stok awal hingga
+            penjualan.
+          </p>
         </div>
       </div>
       <Notice error={error} />
@@ -2185,10 +2210,15 @@ function Inventory({ sid }: { sid: string }) {
         <section className="work-section seller-empty-state">
           <Icon name="box" size={25} />
           <strong>Belum ada riwayat stok</strong>
-          <p>Perubahan stok akan muncul di sini setelah kamu mengelola produk.</p>
+          <p>
+            Perubahan stok akan muncul di sini setelah kamu mengelola produk.
+          </p>
         </section>
       ) : (
-        <section className="work-section seller-inventory-panel" aria-label="Daftar perubahan stok">
+        <section
+          className="work-section seller-inventory-panel"
+          aria-label="Daftar perubahan stok"
+        >
           {value?.movements.map((m) => (
             <article className="seller-inventory-row" key={m.id}>
               <div className="seller-inventory-product">
@@ -2199,12 +2229,20 @@ function Inventory({ sid }: { sid: string }) {
                 <span>{label(m.kind)}</span>
                 <small>{new Date(m.created_at).toLocaleString("id-ID")}</small>
               </div>
-              <strong className={`seller-stock-delta ${m.quantity_delta >= 0 ? "positive" : "negative"}`} aria-label={`Perubahan stok ${m.quantity_delta}`}>
-                {m.quantity_delta > 0 ? "+" : ""}{m.quantity_delta}
+              <strong
+                className={`seller-stock-delta ${m.quantity_delta >= 0 ? "positive" : "negative"}`}
+                aria-label={`Perubahan stok ${m.quantity_delta}`}
+              >
+                {m.quantity_delta > 0 ? "+" : ""}
+                {m.quantity_delta}
               </strong>
             </article>
           ))}
-          {!value && <p className="seller-list-loading" aria-busy="true">Memuat riwayat stok…</p>}
+          {!value && (
+            <p className="seller-list-loading" aria-busy="true">
+              Memuat riwayat stok…
+            </p>
+          )}
         </section>
       )}
     </>
@@ -2555,4 +2593,3 @@ function Billing({ sid }: { sid: string }) {
     </div>
   );
 }
-

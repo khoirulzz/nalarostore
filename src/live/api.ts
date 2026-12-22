@@ -131,6 +131,7 @@ export type Product = {
   description: string;
   price_idr: number;
   category: string;
+  category_icon?: string | null;
   primary_image_url: string | null;
   gallery?: { url: string; alt: string }[];
   status: "active" | "draft" | "archived";
@@ -142,7 +143,14 @@ export function catalogPrice(product: Product) {
     .map((v) => Number(v.price_override_idr ?? product.price_idr));
   return prices.length ? Math.min(...prices) : Number(product.price_idr);
 }
+export type Banner = {
+  label: string;
+  title: string;
+  image: string;
+  category: string;
+};
 export type Settings = {
+  banners?: Banner[];
   contact_phone: string;
   pickup_address: string;
   shipping_fee_idr: number;

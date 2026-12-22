@@ -1,3 +1,4 @@
+import { PromoBanner } from "./storefront/PromoBanner";
 import {
   lazy,
   Suspense,
@@ -551,29 +552,7 @@ export function LiveStore({
           />
         ) : path === "/" ? (
           <>
-            <section
-              className={`live-store-hero sf-hero ${s.hero_image_url ? "with-photo" : ""}`}
-            >
-              {s.hero_image_url && (
-                <MediaImage
-                  src={s.hero_image_url}
-                  alt={s.hero_title || `Koleksi ${store.name}`}
-                  fetchPriority="high"
-                  decoding="async"
-                />
-              )}
-              <div>
-                <p className="sf-eyebrow">{store.name}</p>
-                <h1>{s.hero_title || store.name}</h1>
-                <p>
-                  {store.description ||
-                    "Temukan pilihan produk dari toko kami."}
-                </p>
-                <Link className="store-outline-button" to={base + "/catalog"}>
-                  Jelajahi koleksi <Icon name="arrow-up-right" />
-                </Link>
-              </div>
-            </section>
+            <PromoBanner settings={s} name={store.name} base={base} products={all} />
             <section className="store-shell store-section sf-home-products">
               <div className="store-section-head">
                 <div>
