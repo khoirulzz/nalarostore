@@ -37,7 +37,7 @@ test("merchant → product → guest checkout → manual verification → comple
   for (const route of ["/app", "/app/chat", "/app/notifications", "/app/inventory", "/app/analytics", "/app/responsible"]) {
     await page.goto(route);
     await expect(page.locator(".workspace-current-store strong")).toHaveText("Toko Browser");
-    if (route === "/app") await expect(page.locator(".work-numbers > div")).toHaveCount(2);
+    if (route === "/app") await expect(page.locator(".work-numbers > div")).toHaveCount(4);
     if (route === "/app/analytics") {
       await expect(page.locator(".analytics-stats .analytics-stat")).toHaveCount(6);
       await expect(page.locator(".analytics-daily-row")).toHaveCount(0);

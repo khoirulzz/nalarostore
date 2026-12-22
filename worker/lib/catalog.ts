@@ -97,10 +97,11 @@ export async function publicStore(
   await entitlement(db, rows[0].id, "storefront");
   return rows[0];
 }
-export async function productList(db: DB, storeId: string, published = false) {
+type ProductPage = { page: number; q: string; category: string; status: string; stock: string };
+export async function productList(db: DB, storeId: string, published = false, filter?: ProductPage) {
   const rows = await db.query(
-    `SELECT p.*,ss.category_icons ->> p.category AS category_icon,COALESCE((SELECT jsonb_agg(jsonb_build_object('id',v.id,'sku',v.sku,'option_label',v.option_label,'price_override_idr',v.price_override_idr,'image_url',v.image_url,'stock_qty',v.stock_qty,'reserved_qty',v.reserved_qty,'available_stock',v.stock_qty-v.reserved_qty,'status',v.status) ORDER BY v.option_label) FROM product_variants v WHERE v.store_id=p.store_id AND v.product_id=p.id ${published ? "AND v.status='active'" : ""}),'[]') AS variants FROM products p JOIN store_settings ss ON ss.store_id=p.store_id WHERE p.store_id=$1 ${published ? "AND p.status='active'" : ""} ORDER BY p.position,p.created_at DESC LIMIT 1000`,
-    [storeId],
+    `SELECT p.*,ss.category_icons ->> p.category AS category_icon,COALESCE((SELECT jsonb_agg(jsonb_build_object('id',v.id,'sku',v.sku,'option_label',v.option_label,'price_override_idr',v.price_override_idr,'image_url',v.image_url,'stock_qty',v.stock_qty,'reserved_qty',v.reserved_qty,'available_stock',v.stock_qty-v.reserved_qty,'status',v.status) ORDER BY v.option_label) FROM product_variants v WHERE v.store_id=p.store_id AND v.product_id=p.id ${published ? "AND v.status='active'" : ""}),'[]') AS variants FROM products p JOIN store_settings ss ON ss.store_id=p.store_id WHERE p.store_id=$1 ${published ? "AND p.status='active'" : ""} ${filter ? "AND ($2='' OR p.name ILIKE '%'||$2||'%' OR EXISTS(SELECT 1 FROM product_variants v WHERE v.store_id=p.store_id AND v.product_id=p.id AND v.sku ILIKE '%'||$2||'%')) AND ($3='' OR p.category=$3) AND ($4='all' OR p.status=$4) AND ($5='all' OR EXISTS(SELECT 1 FROM product_variants v WHERE v.store_id=p.store_id AND v.product_id=p.id AND v.status='active' AND v.stock_qty-v.reserved_qty<=CASE WHEN $5='empty' THEN 0 ELSE ss.low_stock_threshold END))" : ""} ORDER BY p.position,p.created_at DESC,p.id ${filter ? "LIMIT 26 OFFSET $6" : "LIMIT 1000"}`,
+    filter ? [storeId, filter.q, filter.category, filter.status, filter.stock, (filter.page-1)*25] : [storeId],
   );
   return rows;
 }
@@ -318,8 +319,15 @@ export async function catalogRoutes(
     });
     return json({ ok: true });
   }
-  if (resource === "products" && request.method === "GET")
-    return json({ products: await productList(db, sid) });
+  if (resource === "products" && request.method === "GET") {
+    const params = new URL(request.url).searchParams;
+    if (!params.has("page")) return json({ products: await productList(db, sid) });
+    const filter = {page:Number(params.get("page")), q:(params.get("q")||"").slice(0,120), category:(params.get("category")||"").slice(0,80), status:params.get("status")||"all", stock:params.get("stock")||"all"};
+    assert(Number.isInteger(filter.page)&&filter.page>=1&&filter.page<=10000&&["all","draft","active","archived"].includes(filter.status)&&["all","low","empty"].includes(filter.stock),400,"Filter produk tidak valid.");
+    const rows = await productList(db,sid,false,filter);
+    const categories = await db.query("SELECT DISTINCT p.category,ss.category_icons ->> p.category AS category_icon FROM products p JOIN store_settings ss ON ss.store_id=p.store_id WHERE p.store_id=$1 ORDER BY p.category",[sid]);
+    return json({products:rows.slice(0,25),hasMore:rows.length>25,categories});
+  }
   if (
     resource === "products" &&
     (request.method === "POST" || request.method === "PUT")
@@ -490,20 +498,30 @@ export async function catalogRoutes(
     return json({
       summary: (
         await db.query(
-          `SELECT count(*)::int AS orders,COALESCE(sum(subtotal_idr) FILTER(WHERE payment_status='paid' AND order_status NOT IN ('canceled','expired')),0) AS revenue,count(*) FILTER(WHERE order_status='pending')::int AS pending FROM orders WHERE store_id=$1 AND created_at>now()-interval '30 days'`,
+        `SELECT count(*) FILTER(WHERE created_at>now()-interval '30 days')::int AS orders,COALESCE(sum(subtotal_idr) FILTER(WHERE created_at>now()-interval '30 days' AND payment_status='paid' AND order_status NOT IN ('canceled','expired')),0) AS revenue,count(*) FILTER(WHERE order_status='pending')::int AS pending,count(*) FILTER(WHERE created_at>now()-interval '30 days' AND order_status='completed')::int AS completed,count(*) FILTER(WHERE created_at>now()-interval '30 days' AND payment_status='paid' AND order_status NOT IN ('canceled','expired'))::int AS paid,count(*) FILTER(WHERE payment_status='paid' AND order_status NOT IN ('canceled','expired','completed') AND fulfillment_status IN ('unfulfilled','packing'))::int AS toFulfill FROM orders WHERE store_id=$1`,
           [sid],
         )
       )[0],
+      readyProduct: Boolean((await db.query("SELECT 1 FROM products p JOIN product_variants v ON v.store_id=p.store_id AND v.product_id=p.id WHERE p.store_id=$1 AND p.status='active' AND v.status='active' AND v.stock_qty>v.reserved_qty LIMIT 1",[sid]))[0]),
+      latestOrders: await db.query("SELECT id,order_number,customer_name,total_idr,payment_status,fulfillment_status,order_status,created_at FROM orders WHERE store_id=$1 ORDER BY created_at DESC,id DESC LIMIT 5",[sid]),
+      daily: await db.query("SELECT d.day::text AS day,COALESCE(sum(o.subtotal_idr),0) AS revenue FROM (SELECT generate_series((now() AT TIME ZONE 'Asia/Jakarta')::date-6,(now() AT TIME ZONE 'Asia/Jakarta')::date,interval '1 day')::date AS day) d LEFT JOIN orders o ON o.store_id=$1 AND (o.created_at AT TIME ZONE 'Asia/Jakarta')::date=d.day AND o.payment_status='paid' AND o.order_status NOT IN ('canceled','expired') GROUP BY d.day ORDER BY d.day",[sid]),
       lowStock: await db.query(
         `SELECT p.name,v.option_label,v.stock_qty-v.reserved_qty AS available_stock FROM product_variants v JOIN products p ON p.id=v.product_id AND p.store_id=v.store_id JOIN store_settings ss ON ss.store_id=v.store_id WHERE v.store_id=$1 AND p.status='active' AND v.status='active' AND v.stock_qty-v.reserved_qty<=ss.low_stock_threshold`,
         [sid],
       ),
     });
-  if (resource === "inventory" && request.method === "GET")
-    return json({
-      movements: await db.query(
-        `SELECT i.*,p.name,v.option_label FROM inventory_movements i JOIN product_variants v ON v.store_id=i.store_id AND v.id=i.variant_id JOIN products p ON p.store_id=v.store_id AND p.id=v.product_id WHERE i.store_id=$1 ORDER BY i.created_at DESC LIMIT 200`,
-        [sid],
-      ),
-    });
+  if (resource === "inventory" && request.method === "GET") {
+    const params = new URL(request.url).searchParams;
+    const page = Number(params.get("page")||1), q=(params.get("q")||"").slice(0,120);
+    assert(Number.isInteger(page)&&page>=1&&page<=10000,400,"Halaman stok tidak valid.");
+    if (params.get("view")==="stock") {
+      const rows = await db.query("SELECT v.id,p.name,v.option_label,v.sku,v.stock_qty,v.reserved_qty,v.stock_qty-v.reserved_qty AS available_stock,ss.low_stock_threshold FROM product_variants v JOIN products p ON p.store_id=v.store_id AND p.id=v.product_id JOIN store_settings ss ON ss.store_id=v.store_id WHERE v.store_id=$1 AND p.status<>'archived' AND v.status='active' AND (p.name ILIKE $2 OR v.sku ILIKE $2 OR v.option_label ILIKE $2) ORDER BY p.name,v.option_label,v.id LIMIT 26 OFFSET $3",[sid,"%"+q+"%",(page-1)*25]);
+      return json({stock:rows.slice(0,25),hasMore:rows.length>25});
+    }
+    const rows = await db.query(
+      `SELECT i.*,p.name,v.option_label FROM inventory_movements i JOIN product_variants v ON v.store_id=i.store_id AND v.id=i.variant_id JOIN products p ON p.store_id=v.store_id AND p.id=v.product_id WHERE i.store_id=$1 AND (p.name ILIKE $2 OR v.sku ILIKE $2 OR v.option_label ILIKE $2) ORDER BY i.created_at DESC,i.id DESC LIMIT $3 OFFSET $4`,
+      [sid,"%"+q+"%",params.has("page")?26:200,(page-1)*25],
+    );
+    return json({movements:params.has("page")?rows.slice(0,25):rows,hasMore:rows.length>25&&params.has("page")});
+  }
 }

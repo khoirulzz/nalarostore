@@ -12,6 +12,7 @@ export async function api<T>(
   method = "GET",
   data?: unknown,
   extraHeaders: Record<string, string> = {},
+  signal?: AbortSignal,
 ): Promise<T> {
   const needsAuth =
     /^\/api\/(merchant|admin|auth|customer)\//.test(path) ||
@@ -22,6 +23,7 @@ export async function api<T>(
   const identity = firebase?.auth?.currentUser?.uid;
   const response = await fetch(path, {
     method,
+    signal,
     credentials: "same-origin",
     headers: {
       ...(data ? { "content-type": "application/json" } : {}),
@@ -62,6 +64,7 @@ export function useData<T>(path: string | null, revision = 0) {
     [loading, setLoading] = useState(true);
   useEffect(() => {
     let current = true;
+    const controller = new AbortController();
     setLoading(true);
     setError("");
     if (!path) {
@@ -70,7 +73,7 @@ export function useData<T>(path: string | null, revision = 0) {
         current = false;
       };
     }
-    api<T>(path)
+    api<T>(path, "GET", undefined, {}, controller.signal)
       .then((v) => {
         if (current) {
           setLoadedPath(path);
@@ -85,6 +88,7 @@ export function useData<T>(path: string | null, revision = 0) {
       });
     return () => {
       current = false;
+      controller.abort();
     };
   }, [path, revision]);
   return { value: loadedPath === path ? value : null, error, loading };

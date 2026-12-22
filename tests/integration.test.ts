@@ -208,6 +208,35 @@ describe("Storefront display", () => {
     expect(result.status).toBe(400);
   });
 });
+describe("Seller operations workspace",()=>{
+  it("paginates products with SKU, category and status filters while preserving legacy listings",async()=>{
+    const path=`/api/merchant/stores/${storeA}/products`;
+    const filtered=await request(path+"?page=1&q=ALFA-M&category=Produk&status=active","GET",undefined,cookieA);
+    expect(filtered.status).toBe(200);
+    expect(filtered.body.products.map((p:any)=>p.id)).toEqual([product]);
+    expect(filtered.body.categories).toContainEqual({category:"Produk",category_icon:"kaos"});
+    expect(filtered.body.hasMore).toBe(false);
+    expect((await request(path+"?page=2","GET",undefined,cookieA)).body.products).toEqual([]);
+    expect((await request(path+"?page=1&stock=empty","GET",undefined,cookieA)).body.products).toEqual([]);
+    expect((await request(path+"?page=0","GET",undefined,cookieA)).status).toBe(400);
+    expect((await request(path+"?page=1","GET",undefined,cookieB)).status).toBe(404);
+  });
+  it("exposes current stock, history and overview only to the authorized seller",async()=>{
+    const prefix=`/api/merchant/stores/${storeA}`;
+    const stock=await request(prefix+"/inventory?view=stock&page=1&q=ALFA-M","GET",undefined,cookieA);
+    expect(stock.status).toBe(200);
+    expect(stock.body.stock[0]).toMatchObject({sku:"ALFA-M",stock_qty:10,reserved_qty:0,available_stock:10});
+    const history=await request(prefix+"/inventory?view=history&page=1","GET",undefined,cookieA);
+    expect(history.body.movements.length).toBeGreaterThan(0);
+    expect((await request(prefix+"/inventory?view=stock&page=1","GET",undefined,cookieB)).status).toBe(404);
+    const overview=await request(prefix+"/overview","GET",undefined,cookieA);
+    expect(overview.status).toBe(200);
+    expect(overview.body.readyProduct).toBe(true);
+    expect(overview.body.summary).toMatchObject({orders:0,pending:0,completed:0,tofulfill:0});
+    expect(overview.body.daily).toHaveLength(7);
+    expect(overview.body.latestOrders).toEqual([]);
+  });
+});
 describe("Phase 1 identity & tenancy", () => {
   it("accepts Firebase identity, ignores legacy cookies, and disables password routes", async () => {
     const me = await request("/api/auth/me", "GET", undefined, cookieA);
@@ -413,6 +442,17 @@ describe("Phase 2 commerce invariants", () => {
     );
     expect(tracking.body.order.customer_name).toBeUndefined();
     expect(tracking.body.order.address_json).toBeUndefined();
+    const pending = (await db.query("SELECT id,created_at FROM orders WHERE store_id=$1 AND order_status='pending' ORDER BY created_at DESC LIMIT 1",[storeA]))[0];
+    await db.query("UPDATE orders SET created_at=now()-interval '45 days' WHERE id=$1",[pending.id]);
+    try {
+      const overview=await request(`/api/merchant/stores/${storeA}/overview`,"GET",undefined,cookieA);
+      expect(overview.body.summary.orders).toBe(0);
+      expect(overview.body.summary.pending).toBe(1);
+      const orders=await request(`/api/merchant/stores/${storeA}/orders?status=pending`,"GET",undefined,cookieA);
+      expect(orders.body.orders.map((o:any)=>o.id)).toContain(pending.id);
+    } finally {
+      await db.query("UPDATE orders SET created_at=$2 WHERE id=$1",[pending.id,pending.created_at]);
+    }
     expect(
       (
         await request(

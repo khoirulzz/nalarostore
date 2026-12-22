@@ -6,7 +6,8 @@ import "./display-fields.css";
 
 const label = (id: string) =>
   id.replaceAll("-", " ").replace(/^./, (c) => c.toUpperCase());
-function categoryNames(products: Product[]) {
+type CategoryChoice = Pick<Product,"category"|"category_icon">;
+function categoryNames(products: CategoryChoice[]) {
   return [...new Set(products.map((p) => p.category))].sort((a, b) =>
     a.localeCompare(b, "id"),
   );
@@ -16,7 +17,7 @@ export function CategoryField({
   products,
   product,
 }: {
-  products: Product[];
+  products: CategoryChoice[];
   product: Product | null;
 }) {
   const [name, setName] = useState(product?.category ?? "");

@@ -14,13 +14,14 @@ export function ThemePicker({settings,sid}:{settings:Settings;sid:string}){
  const [drafts,save]=useState<Partial<Record<ThemeKey,Look>>>({[initial.key]:initial});
  const look=drafts[selected]??preset(selected);
  const theme=themes[selected];
+ const previewUrl="/preview/"+sid+"?"+previewQuery(look)+(new URLSearchParams(window.location.search).has("adminStore")?"&adminStore="+encodeURIComponent(sid):"");
  function update(value:Look){save(old=>({...old,[selected]:value}))}
  function change(options:Partial<ThemeOptions>){update({...look,options:{...look.options,...options}})}
  return <section className="nt-picker" aria-label="Tema toko">
  <input type="hidden" name="theme_key" value={selected}/>
  <input type="hidden" name="theme_options" value={JSON.stringify(look.options)}/>
  <div className="nt-title"><h2><Icon name="palette"/>Tema toko</h2>
- <Link to={"/preview/"+sid+"?"+previewQuery(look)} target="_blank" rel="noopener">Pratinjau <Icon name="arrow-up-right" size={15}/></Link></div>
+ <Link to={previewUrl} target="_blank" rel="noopener">Pratinjau <Icon name="arrow-up-right" size={15}/></Link></div>
  <p>Pilih gaya etalase. Semua tema bisa dipakai untuk produk apa pun.</p>
  <div className="nt-choices">{themeKeys.map(key=>{
  const t=themes[key],d=drafts[key]??preset(key);
