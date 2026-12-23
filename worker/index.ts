@@ -431,10 +431,14 @@ const handler = {
     }
   },
   async scheduled(_event: ScheduledController, env: RuntimeEnv) {
-    if (!env.HYPERDRIVE) return;
+    if (!env.HYPERDRIVE) {
+      console.error("inventory.expiry.unavailable", { reason: "missing_hyperdrive" });
+      return;
+    }
     const db = await connect(env.HYPERDRIVE.connectionString);
     try {
-      await expireReservations(db);
+      const released = await expireReservations(db);
+      console.info("inventory.expiry.completed", { released, scheduledTime: _event.scheduledTime });
       await billingCycle(db);
       await deliverOutbox(db, env.EMAIL, env.EMAIL_FROM);
       await cleanup(db);

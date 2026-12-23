@@ -44,3 +44,15 @@ it("keeps original SKU, stock, and photo when new dimensions are filled in any o
   expect(expanded.rows[1].stock_qty).toBe(0);
   expect(variantSubmission(expanded)[0]).not.toHaveProperty("stock_qty");
 });
+
+it("does not resurrect a saved excluded option when adding another group", () => {
+  const draft = {
+    groups: [{id:"color",name:"Color",options:[{id:"red",label:"Red"},{id:"black",label:"Black"}]}],
+    rows: [{id:"sku",sku:"SKU",option_ids:["red"],option_label:"Red",price_override_idr:null,stock_qty:9,status:"active" as const}],
+  };
+  const expanded = reconcileVariantGroups(draft, [...draft.groups, {id:"size",name:"Size",options:[{id:"s",label:"S"},{id:"m",label:"M"}]}])!;
+  expect(expanded.rows).toHaveLength(2);
+  expect(expanded.rows.every(row => row.option_ids.includes("red"))).toBe(true);
+  expect(expanded.rows[0].id).toBe("sku");
+  expect(expanded.rows[1].stock_qty).toBe(0);
+});

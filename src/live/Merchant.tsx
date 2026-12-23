@@ -782,7 +782,7 @@ function Products({ sid }: { sid: string }) {
   const [duplicate,setDuplicate]=useState(false);
   const search=useDebounced(q);
   const params=new URLSearchParams({page:String(page),q:search,category,status,stock});
-  const { value, error, loading } = useData<{ products: Product[]; categories:Pick<Product,"category"|"category_icon">[];hasMore:boolean }>(
+  const { value, error, loading } = useData<{ products: Product[]; categories:Pick<Product,"category"|"category_icon">[];hasMore:boolean;low_stock_threshold?:number }>(
     `/api/merchant/stores/${sid}/products?${params}`,
     rev,
   );
@@ -797,6 +797,7 @@ function Products({ sid }: { sid: string }) {
         sid={sid}
         product={editing}
         duplicate={duplicate}
+        lowStockThreshold={value?.low_stock_threshold ?? 5}
         done={() => {
           setEditing(false);
           setDuplicate(false);
@@ -908,12 +909,14 @@ function ProductEditor({
   product,
   done,
   duplicate=false,
+  lowStockThreshold,
 }: {
   sid: string;
   products: Pick<Product,"category"|"category_icon">[];
   product: Product | null;
   done: () => void;
   duplicate?:boolean;
+  lowStockThreshold:number;
 }) {
   const [copySuffix]=useState(()=>crypto.randomUUID().slice(0,6));
   const [variantDraft, setVariantDraft] = useState(() => initialVariantDraft(product, duplicate)),
@@ -1243,7 +1246,7 @@ function ProductEditor({
             </button>
           </div>
         </section>
-        <VariantBuilder value={variantDraft} change={setVariantDraft} disabled={busy} upload={uploadMedia} />
+        <VariantBuilder value={variantDraft} change={setVariantDraft} disabled={busy} upload={uploadMedia} lowStockThreshold={lowStockThreshold} />
         <section className="seller-editor-section seller-product-visibility">
           <header className="seller-editor-section-head">
             <div>

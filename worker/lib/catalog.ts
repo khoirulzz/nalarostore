@@ -378,8 +378,16 @@ export async function catalogRoutes(
     const filter = {page:Number(params.get("page")), q:(params.get("q")||"").slice(0,120), category:(params.get("category")||"").slice(0,80), status:params.get("status")||"all", stock:params.get("stock")||"all"};
     assert(Number.isInteger(filter.page)&&filter.page>=1&&filter.page<=10000&&["all","draft","active","archived"].includes(filter.status)&&["all","low","empty"].includes(filter.stock),400,"Filter produk tidak valid.");
     const rows = await productList(db,sid,false,filter);
-    const categories = await db.query("SELECT DISTINCT p.category,ss.category_icons ->> p.category AS category_icon FROM products p JOIN store_settings ss ON ss.store_id=p.store_id WHERE p.store_id=$1 ORDER BY p.category",[sid]);
-    return json({products:rows.slice(0,25),hasMore:rows.length>25,categories});
+    const [metadata] = await db.query(
+      `SELECT ss.low_stock_threshold,COALESCE((
+         SELECT jsonb_agg(jsonb_build_object('category',c.category,'category_icon',ss.category_icons ->> c.category) ORDER BY c.category)
+         FROM (SELECT DISTINCT p.category FROM products p WHERE p.store_id=ss.store_id) c
+       ),'[]') AS categories
+       FROM store_settings ss WHERE ss.store_id=$1`,
+      [sid],
+    );
+    return json({ products: rows.slice(0,25), hasMore: rows.length>25, ...metadata });
+
   }
   if (
     resource === "products" &&

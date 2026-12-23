@@ -90,36 +90,38 @@ export function reconcileVariantGroups(draft: VariantDraft, groups: VariantGroup
   if (!next) return null;
   if (next.length === 0) return { ...draft, groups };
   const oldKeys = new Map(draft.rows.map(row => [combinationKey(row.option_ids), row]));
-  const previousIds = new Set(draft.groups.flatMap(group => group.options.map(option => option.id)));
+  const previousGroups = new Map(draft.groups.filter(group => group.options.length).map(group => [group.id, group]));
+  const previousIds = new Set([...previousGroups.values()].flatMap(group => group.options.map(option => option.id)));
   const used = new Set<DraftSku>();
   const rows = next.flatMap(ids => {
     const exact = oldKeys.get(combinationKey(ids));
-    const previous = exact || draft.rows.find(row =>
-      !used.has(row) && groups.every(group => {
-        const oldGroup = draft.groups.find(previous => previous.id === group.id);
-        const oldOption = oldGroup?.options.find(option => row.option_ids.includes(option.id));
-        return !oldOption || ids.includes(oldOption.id);
-      }),
-    );
+    const candidates = draft.rows.filter(row => groups.every(group => {
+      const oldGroup = previousGroups.get(group.id);
+      const oldOption = oldGroup?.options.find(option => row.option_ids.includes(option.id));
+      return !oldOption || ids.includes(oldOption.id);
+    }));
+    const previous = exact || candidates.find(row => !used.has(row));
     if (previous) {
       used.add(previous);
       return [{ ...previous, option_ids: ids }];
     }
-    // Combinations absent from the saved grid stay excluded until explicitly restored.
-    const sameDimensions = groups.length === draft.groups.length &&
-      groups.every(group => draft.groups.some(old => old.id === group.id && old.options.length));
-    if (sameDimensions && ids.every(id => previousIds.has(id))) return [];
+    // An excluded combination stays absent when adding a dimension or reordering groups.
+    const projectsToExistingChoices = groups.every(group =>
+      !previousGroups.has(group.id) || group.options.some(option => ids.includes(option.id) && previousIds.has(option.id)),
+    );
+    if (previousGroups.size && projectsToExistingChoices && (!candidates.length || candidates.every(row => row.excluded))) return [];
     return [newSku(ids)];
   });
   return { groups, rows };
 }
 
 export function VariantBuilder({
-  value, change, disabled, upload,
+  value, change, disabled, upload, lowStockThreshold,
 }: {
   value: VariantDraft;
   change: (draft: VariantDraft) => void;
   disabled: boolean;
+  lowStockThreshold: number;
   upload: (file: File) => Promise<string>;
 }) {
   const [search, setSearch] = useState("");
@@ -150,7 +152,7 @@ export function VariantBuilder({
     updateGroups(groups.map(group => group.id === id ? update(group) : group), rebuild);
   }
   function addOption(event: KeyboardEvent<HTMLInputElement>, group: VariantGroup) {
-    if (event.key !== "Enter" && event.key !== ",") return;
+    if (event.nativeEvent.isComposing || (event.key !== "Enter" && event.key !== ",")) return;
     event.preventDefault();
     const label = event.currentTarget.value.trim();
     if (!label || group.options.some(option => option.label.toLowerCase() === label.toLowerCase())) return;
@@ -194,7 +196,7 @@ export function VariantBuilder({
         <div><dt>Kombinasi</dt><dd>{included.length} / {MAX_SKUS}</dd></div>
         <div><dt>Stok tersedia</dt><dd>{active.reduce((sum,row) => sum + stock(row),0)}</dd></div>
         <div><dt>Habis</dt><dd>{active.filter(row => stock(row) === 0).length}</dd></div>
-        <div><dt>Menipis (1–5)</dt><dd>{active.filter(row => stock(row) > 0 && stock(row) <= 5).length}</dd></div>
+        <div><dt>Stok menipis</dt><dd>{active.filter(row => stock(row) > 0 && stock(row) <= lowStockThreshold).length}</dd></div>
       </dl>
       <fieldset disabled={disabled} className="vb-fields">
         {groups.map((group, index) => (
