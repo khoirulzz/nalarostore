@@ -424,11 +424,10 @@ export function LiveStore({
       </a>
       {demo && (
         <div className="sf-demo-banner">
-          <span>Demo Nalaro Fashion</span>
+          <span>Toko demo</span>
           <select aria-label="Coba tema" value={look.key} onChange={e=>setTrial(preset(themeKey(e.target.value)))}>
-          {themeKeys.map(k=><option key={k} value={k}>Tema · {themes[k].name}</option>)}
+          {themeKeys.map(k=><option key={k} value={k}>{themes[k].name}</option>)}
           </select>
-          <span>10 produk contoh · Checkout simulasi</span>
           <Link to="/">
             Tentang Nalaro <Icon name="arrow-up-right" size={13} />
           </Link>

@@ -15,6 +15,7 @@ export type IconName =
   | "menu"
   | "bag"
   | "cart"
+  | "chat"
   | "search"
   | "filter"
   | "grid"

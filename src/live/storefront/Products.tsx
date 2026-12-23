@@ -365,32 +365,35 @@ export function StoreProduct({
                 : "Jumlah di keranjang sudah mencapai stok atau batas pembelian."}
             </p>
           )}
-          <button
-            type="button"
-            className="pdp-add"
-            disabled={!canAdd}
-            onClick={() => v && actions.add(v, quantity)}
-          >
-            Tambah ke keranjang <Icon name="bag" />
-          </button>
-          <button
-            type="button"
-            className="store-outline-button live-buy-now"
-            disabled={!canAdd}
-            onClick={buy}
-          >
-            Beli sekarang <Icon name="arrow-right" size={17} />
-          </button>
-          {onChat && (
-            <button
-              type="button"
-              className="product-ask-seller"
-              onClick={() => onChat(p)}
-            >
-              <Icon name="mail" size={19} /> Tanya produk ke penjual{" "}
-              <Icon name="arrow-up-right" size={16} />
+          <div className="sf-purchase-actions" aria-label="Aksi pembelian">
+            {onChat && (
+              <button type="button" className="sf-purchase-icon"
+                aria-label="Tanya produk ke penjual" title="Tanya produk ke penjual"
+                onClick={() => onChat(p)}>
+                <Icon name="chat" size={22} />
+              </button>
+            )}
+            <button type="button" className="sf-purchase-icon"
+              aria-label="Tambah ke keranjang" title="Tambah ke keranjang"
+              disabled={!canAdd} onClick={() => v && actions.add(v, quantity)}>
+              <Icon name="cart" size={22} />
             </button>
-          )}
+            <button type="button" className="sf-order-now" disabled={!canAdd} onClick={buy}>
+              Pesan sekarang
+            </button>
+          </div>
+        </div>
+      </div>
+      <div className="sf-product-details" aria-label="Informasi produk">
+        {p.description && (
+          <details className="sf-description">
+            <summary>Deskripsi <Icon name="chevron-down" size={17} /></summary>
+            <p className="pre-line">{p.description}</p>
+          </details>
+        )}
+        {(settings.pickup_enabled || settings.delivery_enabled) && (
+          <details className="sf-description">
+            <summary>Pengiriman &amp; pengambilan <Icon name="chevron-down" size={17} /></summary>
           <div className="sf-fulfillment">
             {settings.pickup_enabled && (
               <span>
@@ -403,51 +406,12 @@ export function StoreProduct({
               </span>
             )}
           </div>
-          {p.description && (
-            <details
-              className="sf-description"
-              open={p.description.length < 450}
-            >
-              <summary>
-                Tentang produk <Icon name="chevron-down" size={16} />
-              </summary>
-              <p className="pre-line">{p.description}</p>
-            </details>
-          )}
-        </div>
-      </div>
-      <div className="live-mobile-buybar" aria-label="Pembelian cepat">
-        <div className="live-mobile-buybar-price">
-          <span>Harga</span>
-          <strong>{rupiah(v ? v.price_override_idr ?? p.price_idr : catalogPrice(p))}</strong>
-        </div>
-        {onChat && (
-          <button
-            type="button"
-            className="live-mobile-chat"
-            aria-label="Chat penjual tentang produk ini"
-            onClick={() => onChat(p)}
-          >
-            <Icon name="mail" size={21} />
-          </button>
+          </details>
         )}
-        <button
-          type="button"
-          className="live-mobile-cart"
-          aria-label="Tambah ke keranjang"
-          disabled={!canAdd}
-          onClick={() => v && actions.add(v, quantity)}
-        >
-          <Icon name="bag" size={21} />
-        </button>
-        <button
-          type="button"
-          className="live-mobile-checkout"
-          disabled={!canAdd}
-          onClick={buy}
-        >
-          Beli sekarang <Icon name="arrow-right" size={17} />
-        </button>
+        <details className="sf-description">
+          <summary>Ulasan <Icon name="chevron-down" size={17} /></summary>
+          <p>Ulasan produk belum tersedia.</p>
+        </details>
       </div>
     </section>
   );
