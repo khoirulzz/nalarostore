@@ -11,6 +11,7 @@ import {
 } from "../api";
 import { QuantityStepper, StoreDialog } from "./Commerce";
 import { available, type CartLine } from "./model";
+import { compatible, combinationPhoto, optionIds, variantGroupsFor, type Selection } from "../../../shared/variants";
 
 export type ProductActions = {
   base: string;
@@ -34,7 +35,7 @@ export function ProductTile({
   actions: ProductActions;
   quickAdd: (p: Product) => void;
 }) {
-  const stock = p.variants.some((v) => available(v) > 0),
+  const stock = p.available_stock === undefined ? p.variants.some((v) => available(v) > 0) : Number(p.available_stock) > 0,
     saved = actions.saved.includes(p.id);
   return (
     <article className="product-tile sf-product-tile">
@@ -79,7 +80,7 @@ export function ProductTile({
           <span>{p.category}</span>
           <h3>{p.name}</h3>
           <p>
-            {p.variants.length > 1 && <small>Mulai dari </small>}
+            {(p.variant_count ?? p.variants?.length ?? 0) > 1 && <small>Mulai dari </small>}
             {rupiah(catalogPrice(p))}
           </p>
         </div>
@@ -87,35 +88,52 @@ export function ProductTile({
     </article>
   );
 }
+function useVariantSelection(product: Product, lines: CartLine[]) {
+  const groups = variantGroupsFor(product.variant_groups, product.variants);
+  const [selection, setSelection] = useState<Selection>({});
+  const complete = groups.every(group => !!selection[group.id]);
+  const variant = complete ? compatible(product.variants, groups, selection)[0] : undefined;
+  const image = variant?.image_url || combinationPhoto(
+    groups, variant ? optionIds(variant, groups) : Object.values(selection),
+  ) || product.primary_image_url;
+  function toggle(group: string, id: string) {
+    setSelection(current => {
+      const next = { ...current };
+      if (next[group] === id) delete next[group];
+      else next[group] = id;
+      return next;
+    });
+  }
+  function canSelect(group: string, id: string) {
+    return compatible(product.variants, groups, { ...selection, [group]: id })
+      .some(candidate => remaining(candidate, lines) > 0);
+  }
+  return { groups, selection, toggle, variant, image, canSelect };
+}
+
 function VariantOptions({
-  product,
-  selected,
-  change,
-}: {
-  product: Product;
-  selected?: string;
-  change: (v: Variant) => void;
-}) {
-  return (
-    <fieldset className="sf-variants">
-      <legend>Pilihan produk</legend>
+  picker, onChange,
+}: { picker: ReturnType<typeof useVariantSelection>; onChange?: () => void }) {
+  return picker.groups.map(group => (
+    <fieldset className="sf-variants" key={group.id}>
+      <legend>{group.name}</legend>
       <div className="size-options">
-        {product.variants.map((v) => (
-          <button
-            type="button"
-            key={v.id}
-            aria-pressed={selected === v.id}
-            disabled={!available(v)}
-            className={selected === v.id ? "selected" : ""}
-            onClick={() => change(v)}
-          >
-            {v.option_label}
-            {!available(v) && <small> · Habis</small>}
-          </button>
-        ))}
+        {group.options.map(option => {
+          const selected = picker.selection[group.id] === option.id;
+          const available = picker.canSelect(group.id, option.id);
+          return (
+            <button type="button" key={option.id} aria-pressed={selected}
+              disabled={!available && !selected}
+              className={selected ? "selected" : ""}
+              onClick={() => { picker.toggle(group.id, option.id); onChange?.(); }}>
+              {option.label}
+              {!available && <small> · Tidak tersedia</small>}
+            </button>
+          );
+        })}
       </div>
     </fieldset>
-  );
+  ));
 }
 export function QuickAddSheet({
   product: p,
@@ -126,31 +144,29 @@ export function QuickAddSheet({
   actions: ProductActions;
   close: () => void;
 }) {
-  const [selected, setSelected] = useState<string>();
-  const v = p.variants.find((v) => v.id === selected),
-    room = remaining(v, actions.lines);
+  const picker = useVariantSelection(p, actions.lines);
+  const v = picker.variant, room = remaining(v, actions.lines);
+  const [quantity, setQuantity] = useState(1);
   return (
     <StoreDialog title="Pilih produk" close={close}>
       <div className="sf-quick-product">
-        {(v?.image_url || p.primary_image_url) && (
+        {picker.image && (
           <MediaImage
-            src={v?.image_url || p.primary_image_url || undefined}
+            src={picker.image}
             alt=""
           />
         )}
         <div>
           <h3>{p.name}</h3>
-          <strong>{rupiah(v?.price_override_idr ?? p.price_idr)}</strong>
+          <strong>{rupiah(v ? v.price_override_idr ?? p.price_idr : catalogPrice(p))}</strong>
           <Link to={actions.base + "/product/" + p.slug} onClick={close}>
             Lihat detail produk <Icon name="arrow-up-right" size={15} />
           </Link>
         </div>
       </div>
-      <VariantOptions
-        product={p}
-        selected={selected}
-        change={(v) => setSelected(v.id)}
-      />
+      <VariantOptions picker={picker} onChange={() => setQuantity(1)} />
+      {v && <p className="sf-muted">SKU {v.sku}</p>}
+      {v && room > 0 && <QuantityStepper name={p.name} value={quantity} max={room} change={setQuantity} />}
       <p className="sf-muted" role="status">
         {!v
           ? "Pilih varian yang ingin kamu tambahkan."
@@ -161,9 +177,9 @@ export function QuickAddSheet({
       <button
         type="button"
         className="pdp-add"
-        disabled={!v || !room}
+        disabled={!v || room < quantity}
         onClick={() => {
-          if (v && actions.add(v, 1)) close();
+          if (v && actions.add(v, quantity)) close();
         }}
       >
         Tambah ke keranjang <Icon name="bag" size={19} />
@@ -184,17 +200,15 @@ export function StoreProduct({
 }) {
   const navigate = useNavigate(),
     gallery = useRef<HTMLDivElement>(null);
-  const [vid, setVid] = useState(
-      (p.variants.find((v) => available(v)) || p.variants[0])?.id,
-    ),
-    [quantity, setQuantity] = useState(1),
+  const picker = useVariantSelection(p, actions.lines);
+  const [quantity, setQuantity] = useState(1),
     [photo, setPhoto] = useState(0),
     [shareStatus, setShareStatus] = useState("");
-  const v = p.variants.find((v) => v.id === vid),
+  const v = picker.variant,
     stock = Number(v?.available_stock || 0),
     room = remaining(v, actions.lines);
   const photos = [
-    { url: v?.image_url, alt: p.name },
+    { url: picker.image, alt: p.name },
     { url: p.primary_image_url, alt: p.name },
     ...(p.gallery || []),
   ].filter(
@@ -316,20 +330,16 @@ export function StoreProduct({
           <p className="sf-eyebrow">{p.category}</p>
           <h1>{p.name}</h1>
           <p className="pdp-price">
-            {rupiah(v?.price_override_idr ?? p.price_idr)}
+            {rupiah(v ? v.price_override_idr ?? p.price_idr : catalogPrice(p))}
           </p>
-          <VariantOptions
-            product={p}
-            selected={vid}
-            change={(x) => {
-              setVid(x.id);
-              setQuantity(1);
-              setPhoto(0);
-              gallery.current?.scrollTo({ left: 0, behavior: "instant" });
-            }}
-          />
+          <VariantOptions picker={picker} onChange={() => {
+            setQuantity(1);
+            setPhoto(0);
+            gallery.current?.scrollTo({ left: 0, behavior: "instant" });
+          }} />
+          {v && <p className="sf-muted">SKU {v.sku}</p>}
           <p className="sf-availability">
-            {stock > 0 ? (
+            {!v && picker.groups.length ? "Pilih opsi dari setiap kelompok" : stock > 0 ? (
               <>
                 <span className="sf-stock-dot" />
                 {stock <= 3 ? `Tersisa ${stock}` : `${stock} tersedia`}
@@ -408,7 +418,7 @@ export function StoreProduct({
       <div className="live-mobile-buybar" aria-label="Pembelian cepat">
         <div className="live-mobile-buybar-price">
           <span>Harga</span>
-          <strong>{rupiah(v?.price_override_idr ?? p.price_idr)}</strong>
+          <strong>{rupiah(v ? v.price_override_idr ?? p.price_idr : catalogPrice(p))}</strong>
         </div>
         {onChat && (
           <button

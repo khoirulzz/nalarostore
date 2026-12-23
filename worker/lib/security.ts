@@ -105,9 +105,10 @@ export async function unseal(value: string, secret: string) {
 export async function body<T>(
   request: Request,
   schema: z.ZodType<T>,
+  maxBytes = 100000,
 ): Promise<T> {
   assert(
-    Number(request.headers.get("content-length") || 0) <= 100000,
+    Number(request.headers.get("content-length") || 0) <= maxBytes,
     413,
     "Permintaan terlalu besar.",
   );
@@ -119,7 +120,7 @@ export async function body<T>(
     const part = await reader.read();
     if (part.done) break;
     size += part.value.length;
-    if (size > 100000) {
+    if (size > maxBytes) {
       await reader.cancel();
       throw new HttpError(413, "Permintaan terlalu besar.");
     }

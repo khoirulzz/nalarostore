@@ -1,3 +1,4 @@
+import { combinationPhoto } from "../../shared/variants";
 import { PromoBanner } from "./storefront/PromoBanner";
 import {
   lazy,
@@ -94,7 +95,7 @@ export function LiveStore({
       revision,
     ),
     remoteCatalog = useData<{ products: Product[] }>(
-      demo || isTracking ? null : preview ? endpoint : endpoint + "/products",
+      demo || isTracking ? null : preview ? endpoint : endpoint + "/products?summary=1",
       revision,
     ),
     capabilities = useData<{
@@ -128,6 +129,40 @@ export function LiveStore({
       return [];
     }
   });
+  const splitCatalog = !demo && !preview && !isTracking;
+  const detailSlug = path.startsWith("/product/") ? path.slice("/product/".length) : "";
+  const detail = useData<{product: Product}>(
+    splitCatalog && detailSlug ? endpoint + "/products?detail=" + encodeURIComponent(detailSlug) : null,
+    revision,
+  );
+  const quickDetail = useData<{product: Product}>(
+    splitCatalog && quickProduct ? endpoint + "/products?detail=" + encodeURIComponent(quickProduct.slug) : null,
+    revision,
+  );
+  const cartIds = lines.map(line => line.variant_id)
+    .filter(id => /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id)).sort().join(",");
+  const cartDetail = useData<{products: Product[]}>(
+    splitCatalog && cartIds ? endpoint + "/products?variants=" + encodeURIComponent(cartIds) : null,
+    revision,
+  );
+  useEffect(() => {
+    if (!splitCatalog) return;
+    let refreshedAt = Date.now();
+    const refresh = () => {
+      if (document.visibilityState === "visible" && Date.now() - refreshedAt >= 30000) {
+        refreshedAt = Date.now();
+        setRevision(value => value + 1);
+      }
+    };
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("focus", refresh);
+    const interval = window.setInterval(refresh, 30000);
+    return () => {
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("focus", refresh);
+      window.clearInterval(interval);
+    };
+  }, [splitCatalog]);
   const linesRef = useRef(lines),
     noticeId = useRef(0);
   const authReturn = useRef("store-account");
@@ -213,8 +248,9 @@ export function LiveStore({
     return () => window.removeEventListener("keydown", shortcut);
   }, [authOpen, quickProduct]);
   const all = catalog.value?.products || [];
+  const purchasable = splitCatalog ? [...(cartDetail.value?.products ?? []), ...(detail.value ? [detail.value.product] : []), ...(quickDetail.value ? [quickDetail.value.product] : [])] : all;
   const items = lines.flatMap((line) => {
-    const product = all.find((p) =>
+    const product = purchasable.find((p) =>
         p.variants.some((v) => v.id === line.variant_id),
       ),
       variant = product?.variants.find((v) => v.id === line.variant_id);
@@ -223,7 +259,7 @@ export function LiveStore({
           {
             ...line,
             product,
-            variant,
+            variant: {...variant, image_url: variant.image_url || combinationPhoto(product.variant_groups ?? [], variant.option_ids ?? [])},
             price: Number(variant.price_override_idr ?? product.price_idr),
           },
         ]
@@ -236,7 +272,7 @@ export function LiveStore({
       return false;
     }
     commit(result.lines);
-    const product = all.find((p) =>
+    const product = purchasable.find((p) =>
       p.variants.some((v) => v.id === variant.id),
     );
     notify({
@@ -247,7 +283,7 @@ export function LiveStore({
   }
   function update(id: string, quantity: number) {
     if (!Number.isInteger(quantity) || quantity < 1) return;
-    const v = all.flatMap((p) => p.variants).find((v) => v.id === id),
+    const v = purchasable.flatMap((p) => p.variants).find((v) => v.id === id),
       current = linesRef.current.find((l) => l.variant_id === id);
     if (
       !v ||
@@ -271,9 +307,7 @@ export function LiveStore({
       detail: item?.product.name,
       undo: () => {
         if (item) {
-          const current = catalog.value?.products
-            .flatMap((p) => p.variants)
-            .find((v) => v.id === id);
+          const current = purchasable.flatMap((p) => p.variants).find((v) => v.id === id);
           if (current) add(current, line.quantity);
         } else
           notify({ text: "Produk ini sudah tidak tersedia.", error: true });
@@ -295,7 +329,7 @@ export function LiveStore({
       ),
   };
   function quickAdd(p: Product) {
-    if (p.variants.length === 1) add(p.variants[0]);
+    if (!splitCatalog && p.variants.length === 1 && !p.variant_groups?.length) add(p.variants[0]);
     else setQuickProduct(p);
   }
   const askSeller = (product: Product) => {
@@ -356,7 +390,7 @@ export function LiveStore({
   const look=trial??savedLook(store.theme_key,s);
   const theme=themes[look.key];
   const found = path.startsWith("/product/")
-    ? all.find((p) => p.slug === path.slice("/product/".length))
+    ? splitCatalog ? detail.value?.product : all.find((p) => p.slug === detailSlug)
     : null;
   const accountURL = new URL(
     "/account",
@@ -492,6 +526,8 @@ export function LiveStore({
         )}
         {demo && path === "/complete" ? (
           demo.completion
+        ) : splitCatalog && cartIds && !cartDetail.value && ["/cart", "/checkout"].includes(path) ? (
+          <section className="store-shell store-section" role="status">{cartDetail.error || "Memeriksa stok keranjang…"}{cartDetail.error && <button type="button" onClick={() => setRevision(value => value + 1)}>Coba lagi</button>}</section>
         ) : path === "/checkout" ? (
           <StoreCheckout
             key={endpoint}
@@ -543,7 +579,9 @@ export function LiveStore({
             }
           />
         ) : path.startsWith("/product/") ? (
-          found ? (
+          splitCatalog && detail.loading && !detail.value ? (
+            <section className="store-shell store-section" role="status">Memuat detail produk…</section>
+          ) : found ? (
             <StoreProduct
               key={found.id}
               product={found}
@@ -723,10 +761,15 @@ export function LiveStore({
           close={() => setNotice(null)}
         />
       )}
-      {quickProduct && (
+      {quickProduct && splitCatalog && !quickDetail.value && (
+        <StoreDialog title="Pilih produk" close={() => setQuickProduct(null)}>
+          <p role="status">{quickDetail.error || "Memuat pilihan produk…"}</p>
+        </StoreDialog>
+      )}
+      {quickProduct && (!splitCatalog || quickDetail.value) && (
         <QuickAddSheet
           key={quickProduct.id}
-          product={all.find((p) => p.id === quickProduct.id) || quickProduct}
+          product={splitCatalog ? quickDetail.value!.product : all.find((p) => p.id === quickProduct.id) || quickProduct}
           actions={actions}
           close={() => setQuickProduct(null)}
         />

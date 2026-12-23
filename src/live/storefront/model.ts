@@ -72,7 +72,7 @@ export function filterCatalog(products: Product[], params: URLSearchParams) {
         (!category || p.category === category) &&
         (!q || p.name.toLocaleLowerCase("id").includes(q)) &&
         (params.get("stock") !== "1" ||
-          p.variants.some((v) => available(v) > 0)) &&
+          (p.available_stock !== undefined ? Number(p.available_stock) > 0 : p.variants.some((v) => available(v) > 0))) &&
         (!min ||
           !Number.isFinite(Number(min)) ||
           catalogPrice(p) >= Number(min)) &&

@@ -2558,3 +2558,103 @@ describe("seller and buyer workspace isolation", () => {
   });
 });
 
+
+
+it("preserves SKU identity and stock across structured variant updates, and keeps catalog payloads compact", async () => {
+  const operator = await account("variant-operator@test.invalid");
+  const created = await request("/api/merchant/stores", "POST", {
+    name: "Toko Varian", slug: "toko-varian",
+  }, operator.cookie);
+  expect(created.status).toBe(201);
+  const sid = created.body.id;
+  const url = `/api/merchant/stores/${sid}`;
+  await db.query("UPDATE stores SET pilot_until=now()+interval '7 days' WHERE id=$1", [sid]);
+  await request(url + "/settings", "PUT", {
+    contact_phone: "081234567890",
+    pickup_address: "Alamat toko pengujian",
+    bank_details: "Bank Test 123456",
+    policies: "Informasi pengiriman dan kebijakan pengembalian.",
+  }, operator.cookie);
+
+  const makeProduct = (dimensions: number[], name: string) => {
+    const groups = dimensions.map((count, index) => ({
+      id: crypto.randomUUID(), name: "Kelompok " + (index + 1),
+      options: Array.from({length:count}, (_, option) => ({
+        id: crypto.randomUUID(), label: "Opsi " + (option + 1),
+      })),
+    }));
+    const grid = groups.reduce<string[][]>((rows, group) =>
+      rows.flatMap(row => group.options.map(option => [...row, option.id])), [[]]);
+    return {
+      slug: name, name: "Produk " + name, price_idr: 20000, status: "active",
+      variant_groups: groups,
+      variants: grid.map((ids, index) => ({
+        sku: name + "-" + index, option_label: "Default", option_ids: ids,
+        stock_qty: 2, status: "active",
+      })),
+    };
+  };
+  for (const [dimensions, size] of [
+    [[], 1], [[3], 3], [[5,5], 25], [[5,3,7], 105], [[2,2,2,2], 16], [[20,25], 500],
+  ] as [number[],number][]) {
+    const product = makeProduct(dimensions, "uji-" + size);
+    const result = await request(url + "/products", "POST", product, operator.cookie);
+    expect(result.status, JSON.stringify(result.body)).toBe(201);
+    const [count] = await db.query("SELECT count(*)::int AS n FROM product_variants WHERE product_id=$1", [result.body.id]);
+    expect(count.n).toBe(size);
+  }
+  const invalid = makeProduct([501], "uji-501");
+  expect((await request(url + "/products", "POST", invalid, operator.cookie)).status).toBe(400);
+
+  const original = makeProduct([2,2], "uji-update");
+  const added = await request(url + "/products", "POST", original, operator.cookie);
+  expect(added.status).toBe(201);
+  const listed = await request(url + "/products", "GET", undefined, operator.cookie);
+  const saved = listed.body.products.find((product: any) => product.id === added.body.id);
+  const first = saved.variants[0];
+  const [removed] = saved.variants.slice(-1);
+  const reordered = {
+    ...original,
+    variant_groups: [...original.variant_groups].reverse().map(group => ({...group,name:group.name+" Baru"})),
+    variants: saved.variants.slice(0,-1).map((row: any) => ({
+      id: row.id, sku: row.sku, option_label: row.option_label, option_ids: row.option_ids, status: row.status,
+    })),
+  };
+  const endpoint = url + "/products/" + added.body.id;
+  await db.query("UPDATE product_variants SET stock_qty=1,reserved_qty=1 WHERE id=$1", [first.id]);
+  expect((await request(endpoint, "PUT", reordered, operator.cookie)).status).toBe(200);
+  const [same] = await db.query("SELECT id,stock_qty,reserved_qty FROM product_variants WHERE id=$1", [first.id]);
+  expect(same).toEqual({id:first.id,stock_qty:1,reserved_qty:1});
+  const [retired] = await db.query("SELECT retired_at,status FROM product_variants WHERE id=$1", [removed.id]);
+  expect(retired.retired_at).toBeTruthy();
+  expect(retired.status).toBe("inactive");
+  const stale = {...reordered, variants: reordered.variants.map((row: any) =>
+    row.id === first.id ? {...row,stock_qty:5,expected_stock:2} : row)};
+  expect((await request(endpoint, "PUT", stale, operator.cookie)).status).toBe(409);
+  const belowReservation = {...reordered, variants: reordered.variants.map((row: any) =>
+    row.id === first.id ? {...row,stock_qty:0,expected_stock:1} : row)};
+  expect((await request(endpoint, "PUT", belowReservation, operator.cookie)).status).toBe(409);
+  const incompatible = {...reordered,variants:[reordered.variants[0],{...reordered.variants[1],option_ids:reordered.variants[0].option_ids}]};
+  expect((await request(endpoint, "PUT", incompatible, operator.cookie)).status).toBe(400);
+
+  const publish = await request(url + "/publish","POST",{publish:true},operator.cookie);
+  expect(publish.status,JSON.stringify(publish.body)).toBe(200);
+  const publicProducts = "/api/public/stores/toko-varian/products";
+  const startLegacy = performance.now();
+  const legacy = await request(publicProducts);
+  const legacyMs = performance.now() - startLegacy;
+  const startCompact = performance.now();
+  const compact = await request(publicProducts + "?summary=1");
+  const compactMs = performance.now() - startCompact;
+  const bytes = (data: unknown) => new TextEncoder().encode(JSON.stringify(data)).length;
+  expect(compact.status).toBe(200);
+  expect(compact.body.products.every((product: any) => !("variants" in product))).toBe(true);
+  expect(bytes(compact.body)).toBeLessThan(bytes(legacy.body) / 10);
+  console.info("Catalog fixture benchmark", { legacyBytes:bytes(legacy.body), compactBytes:bytes(compact.body), legacyMs, compactMs });
+  const detail = await request(publicProducts + "?detail=uji-500");
+  expect(detail.body.product.variants).toHaveLength(500);
+  const sku = detail.body.product.variants[0].id;
+  const cart = await request(publicProducts + "?variants=" + sku);
+  expect(cart.body.products[0].variants).toHaveLength(1);
+  expect(cart.body.products[0].variants[0].id).toBe(sku);
+});

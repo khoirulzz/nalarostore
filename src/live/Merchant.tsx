@@ -1,4 +1,5 @@
 import { ThemePicker } from "./ThemePicker";
+import { VariantBuilder, initialVariantDraft, variantSubmission } from "./VariantBuilder";
 import { CategoryField, BannerEditor } from "./DisplayFields";
 import { AdminModal } from "./AdminStore";
 import { MediaImage } from "../components/MediaImage";
@@ -29,7 +30,6 @@ import {
   type Settings,
   type Order,
   type Item,
-  type Variant,
   type Plan,
   type Invoice,
   type User,
@@ -902,13 +902,6 @@ function Products({ sid }: { sid: string }) {
     </>
   );
 }
-const defaultVariant: Variant = {
-  sku: "",
-  option_label: "Default",
-  price_override_idr: null,
-  stock_qty: 0,
-  status: "active",
-};
 function ProductEditor({
   products,
   sid,
@@ -923,20 +916,11 @@ function ProductEditor({
   duplicate?:boolean;
 }) {
   const [copySuffix]=useState(()=>crypto.randomUUID().slice(0,6));
-  const [variants, setVariants] = useState<Variant[]>(
-      ()=>duplicate&&product?product.variants.map((v,i)=>({...v,id:undefined,sku:(v.sku.slice(0,64)+"-"+copySuffix+"-"+(i+1)),stock_qty:0,reserved_qty:0,available_stock:0})):product?.variants || [{ ...defaultVariant }],
-    ),
+  const [variantDraft, setVariantDraft] = useState(() => initialVariantDraft(product, duplicate)),
     [image, setImage] = useState(product?.primary_image_url || ""),
     [gallery, setGallery] = useState(product?.gallery || []),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
-  function change(
-    i: number,
-    key: keyof Variant,
-    value: string | number | null,
-  ) {
-    setVariants((v) => v.map((x, j) => (j === i ? { ...x, [key]: value } : x)));
-  }
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (gallery.some((photo) => !photo.url.trim())) {
@@ -964,13 +948,8 @@ function ProductEditor({
           primary_image_url: image || null,
           gallery,
           status: f.get("status"),
-          variants: variants.map((v) => ({
-            ...v,
-            price_override_idr:
-              v.price_override_idr === null
-                ? null
-                : Number(v.price_override_idr),
-          })),
+          variant_groups: variantDraft.groups,
+          variants: variantSubmission(variantDraft),
         },
       );
       done();
@@ -1008,13 +987,11 @@ function ProductEditor({
   async function upload(
     file?: File,
     target: "main" | "gallery" = "main",
-    variantIndex?: number,
   ) {
     if (!file || busy) return;
     try {
       const url = await uploadMedia(file);
-      if (variantIndex !== undefined) change(variantIndex, "image_url", url);
-      else if (target === "gallery")
+      if (target === "gallery")
         setGallery((previous) => [...previous, { url, alt: "" }]);
       else setImage(url);
     } catch (error) {
@@ -1266,139 +1243,7 @@ function ProductEditor({
             </button>
           </div>
         </section>
-        <section className="seller-editor-section seller-variants-section">
-          <header className="seller-editor-section-head">
-            <div>
-              <Icon name="box" size={19} />
-              <h2>Varian & stok</h2>
-            </div>
-            <span>{variants.length} pilihan</span>
-          </header>
-          <p className="seller-editor-section-help">
-            Atur SKU, ukuran atau warna, serta jumlah stok setiap pilihan
-            produk.
-          </p>
-          {variants.map((v, i) => (
-            <div className="variant-row seller-variant-card" key={v.id || i}>
-              <div className="seller-variant-title">
-                <span>Varian {String(i + 1).padStart(2, "0")}</span>
-                {variants.length > 1 && !v.id ? (
-                  <button
-                    type="button"
-                    className="seller-remove-variant"
-                    aria-label={`Hapus varian ${i + 1}`}
-                    disabled={busy}
-                    onClick={() =>
-                      setVariants((previous) =>
-                        previous.filter((_, current) => current !== i),
-                      )
-                    }
-                  >
-                    <Icon name="close" size={15} /> Hapus varian
-                  </button>
-                ) : (
-                  <span className="seller-variant-meta">
-                    {v.reserved_qty || 0} dalam pesanan
-                  </span>
-                )}
-              </div>
-              <label>
-                SKU
-                <input
-                  required
-                  value={v.sku}
-                  onChange={(e) => change(i, "sku", e.target.value)}
-                />
-              </label>
-              <label>
-                Pilihan
-                <input
-                  required
-                  value={v.option_label}
-                  onChange={(e) => change(i, "option_label", e.target.value)}
-                />
-              </label>
-              <label>
-                Harga khusus (opsional)
-                <input
-                  type="number"
-                  min={0}
-                  value={v.price_override_idr ?? ""}
-                  onChange={(e) =>
-                    change(
-                      i,
-                      "price_override_idr",
-                      e.target.value === "" ? null : Number(e.target.value),
-                    )
-                  }
-                />
-              </label>
-              <div className="seller-variant-image-field">
-                <label htmlFor={`variant-image-${i}`}>
-                  Link foto khusus varian (opsional)
-                </label>
-                <input
-                  id={`variant-image-${i}`}
-                  value={v.image_url || ""}
-                  placeholder="https://..."
-                  onChange={(e) =>
-                    change(i, "image_url", e.target.value || null)
-                  }
-                />
-                <span className="seller-variant-photo-actions">
-                  <label className="seller-variant-upload">
-                    <Icon name="upload" size={15} />
-                    <span>Unggah foto varian</span>
-                    <input
-                      type="file"
-                      aria-label={`Unggah foto varian ${i + 1}`}
-                      accept="image/png,image/jpeg,image/webp"
-                      disabled={busy}
-                      onChange={(event) => {
-                        const file = event.currentTarget.files?.[0];
-                        event.currentTarget.value = "";
-                        void upload(file, "main", i);
-                      }}
-                    />
-                  </label>
-                </span>
-              </div>
-              <label>
-                Stok total
-                <input
-                  required
-                  type="number"
-                  min={v.reserved_qty || 0}
-                  value={v.stock_qty}
-                  onChange={(e) =>
-                    change(i, "stock_qty", Number(e.target.value))
-                  }
-                />
-                <small>{v.reserved_qty || 0} dipesan</small>
-              </label>
-              <label>
-                Status
-                <select
-                  value={v.status}
-                  onChange={(e) => change(i, "status", e.target.value)}
-                >
-                  <option value="active">Aktif</option>
-                  <option value="inactive">Nonaktif</option>
-                </select>
-              </label>
-            </div>
-          ))}
-          <button
-            type="button"
-            className="seller-editor-add seller-add-variant"
-            disabled={busy || variants.length >= 40}
-            onClick={() =>
-              setVariants((previous) => [...previous, { ...defaultVariant }])
-            }
-          >
-            <Icon name="plus" size={18} /> Tambah varian
-          </button>
-        </section>
+        <VariantBuilder value={variantDraft} change={setVariantDraft} disabled={busy} upload={uploadMedia} />
         <section className="seller-editor-section seller-product-visibility">
           <header className="seller-editor-section-head">
             <div>

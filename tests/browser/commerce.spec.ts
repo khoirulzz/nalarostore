@@ -90,14 +90,15 @@ test("merchant → product → guest checkout → manual verification → comple
   await expect(page.getByLabel("Link foto 1")).toBeVisible();
   await page.getByRole("button", { name: "Hapus foto galeri 1" }).click();
   await expect(page.getByLabel("Link foto 1")).toHaveCount(0);
-  await page.getByRole("button", { name: "Tambah varian" }).click();
-  await expect(
-    page.getByRole("button", { name: "Hapus varian 2" }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "Hapus varian 2" }).click();
-  await expect(
-    page.getByRole("button", { name: "Hapus varian 2" }),
-  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Tambah kelompok" }).click();
+  await page.getByLabel("Nama kelompok 1").fill("Ukuran");
+  await page.getByLabel("Tambah pilihan Ukuran").fill("M");
+  await page.getByLabel("Tambah pilihan Ukuran").press("Enter");
+  await expect(page.locator(".vb-row")).toHaveCount(1);
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button", { name: "Hapus kelompok Ukuran" }).click();
+  await expect(page.locator(".vb-group")).toHaveCount(0);
+  await page.locator(".vb-row-toggle").click();
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth,
@@ -107,8 +108,7 @@ test("merchant → product → guest checkout → manual verification → comple
   await page.getByLabel("Link produk").fill("kaos-browser");
   await page.getByLabel("Harga (Rp)", { exact: true }).fill("120000");
   await page.getByLabel("SKU", { exact: true }).fill("BROWSER-M");
-  await page.getByLabel("Pilihan", { exact: true }).fill("Ukuran M");
-  await page.getByLabel("Stok total").fill("5");
+  await page.getByLabel("Stok fisik", {exact:true}).last().fill("5");
   await page.getByLabel("Status produk").selectOption("active");
   await page.getByRole("button", { name: "Simpan produk" }).click();
   await expect(

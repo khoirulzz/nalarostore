@@ -1,3 +1,4 @@
+import type { VariantGroup } from "../../shared/variants";
 import { useEffect, useState } from "react";
 export class APIError extends Error {
   constructor(
@@ -119,6 +120,7 @@ export type Store = {
   role: string;
 };
 export type Variant = {
+  option_ids?: string[] | null;
   id?: string;
   sku: string;
   option_label: string;
@@ -130,6 +132,11 @@ export type Variant = {
   image_url?: string | null;
 };
 export type Product = {
+  variant_groups?: VariantGroup[] | null;
+  available_stock?: number;
+  min_price?: number;
+  max_price?: number;
+  variant_count?: number;
   id: string;
   slug: string;
   name: string;
@@ -143,7 +150,8 @@ export type Product = {
   variants: Variant[];
 };
 export function catalogPrice(product: Product) {
-  const prices = product.variants
+  if (product.min_price !== undefined) return Number(product.min_price);
+  const prices = (product.variants ?? [])
     .filter((v) => v.status === "active")
     .map((v) => Number(v.price_override_idr ?? product.price_idr));
   return prices.length ? Math.min(...prices) : Number(product.price_idr);

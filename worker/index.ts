@@ -2,7 +2,7 @@ import { adminStoreRoutes, deleteStoreMedia } from "./lib/admin-stores";
 import { connect, type DB } from "./lib/db";
 import { assert, HttpError, json } from "./lib/security";
 import { authRoutes, identity, rateLimit } from "./lib/auth";
-import { catalogRoutes, productList, publicStore } from "./lib/catalog";
+import { catalogRoutes, catalogSummary, productList, publicStore } from "./lib/catalog";
 import { billingCycle, billingRoutes, publicPlans } from "./lib/billing";
 import {
   checkout,
@@ -147,8 +147,24 @@ export async function handleAPI(
             )[0]
         : await publicStore(db, m[1] || null, url.hostname, env.ROOT_DOMAIN);
     assert(store, 404, "Pesanan tidak ditemukan.");
-    if (m[2] === "products")
+    if (m[2] === "products") {
+      const detail = url.searchParams.get("detail");
+      const selected = url.searchParams.get("variants");
+      if (detail) {
+        assert(/^[a-z0-9-]{3,80}$/.test(detail), 400, "Link produk tidak valid.");
+        const [product] = await productList(db, store.id, true, undefined, {slug: detail});
+        assert(product, 404, "Produk tidak ditemukan.");
+        return json({product});
+      }
+      if (selected) {
+        const ids = [...new Set(selected.split(","))];
+        assert(ids.length <= 50 && ids.every(id => /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id)), 400, "Pilihan keranjang tidak valid.");
+        return json({products: await productList(db, store.id, true, undefined, {ids})});
+      }
+      if (url.searchParams.get("summary") === "1")
+        return json({products: await catalogSummary(db, store.id)});
       return json({ products: await productList(db, store.id, true) });
+    }
     if (m[2] === "checkout") {
       assert(
         env.ENABLE_LIVE_CHECKOUT === "true",

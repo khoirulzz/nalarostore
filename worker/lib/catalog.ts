@@ -5,12 +5,25 @@ import type { DB } from "./db";
 import { assert, body, id, json, money, safeURL, slug } from "./security";
 import { audit, requireUser, storeAccess, type Identity } from "./auth";
 import { entitlement, incrementUsage } from "./billing";
+import { MAX_SKUS, MAX_VARIANT_GROUPS, combinationKey, combinationLabel } from "../../shared/variants";
+
+const groupSchema = z.object({
+  id,
+  name: z.string().trim().min(1).max(60),
+  options: z.array(z.object({
+    id,
+    label: z.string().trim().min(1).max(160),
+    image_url: safeURL.nullable().optional(),
+  })).min(1).max(MAX_SKUS),
+});
 const variantSchema = z.object({
   id: id.optional(),
   sku: z.string().min(1).max(80),
-  option_label: z.string().min(1).max(120),
+  option_label: z.string().min(1).max(650),
   price_override_idr: money.nullable().default(null),
-  stock_qty: z.number().int().min(0).max(100000),
+  stock_qty: z.number().int().min(0).max(100000).optional(),
+  expected_stock: z.number().int().min(0).optional(),
+  option_ids: z.array(id).max(MAX_VARIANT_GROUPS).optional(),
   status: z.enum(["active", "inactive"]).default("active"),
   image_url: safeURL.nullable().default(null),
 });
@@ -28,7 +41,8 @@ const productSchema = z
       .max(12)
       .default([]),
     status: z.enum(["draft", "active", "archived"]).default("draft"),
-    variants: z.array(variantSchema).min(1).max(100),
+    variant_groups: z.array(groupSchema).max(MAX_VARIANT_GROUPS).optional(),
+    variants: z.array(variantSchema).min(1).max(MAX_SKUS),
   })
   .refine(
     (p) => new Set(p.variants.map((v) => v.sku)).size === p.variants.length,
@@ -37,7 +51,23 @@ const productSchema = z
   .refine((p) => {
     const ids = p.variants.flatMap((v) => (v.id ? [v.id] : []));
     return new Set(ids).size === ids.length;
-  }, "Setiap varian harus memiliki ID yang berbeda.");
+  }, "Setiap varian harus memiliki ID yang berbeda.")
+  .refine(product => {
+    const groups = product.variant_groups;
+    if (!groups) return product.variants.every(variant => variant.option_ids === undefined);
+    const optionIds = groups.flatMap(group => group.options.map(option => option.id));
+    return new Set(groups.map(group => group.id)).size === groups.length &&
+      new Set(groups.map(group => group.name.toLowerCase())).size === groups.length &&
+      new Set(optionIds).size === optionIds.length &&
+      groups.every(group => new Set(group.options.map(option => option.label.toLowerCase())).size === group.options.length) &&
+      new Set(product.variants.map(variant => combinationKey(variant.option_ids ?? []))).size === product.variants.length &&
+      product.variants.every(variant => {
+        const ids = variant.option_ids;
+        return ids?.length === groups.length && groups.every(group =>
+          group.options.filter(option => ids.includes(option.id)).length === 1,
+        );
+      });
+  }, "Kelompok, pilihan, dan kombinasi varian harus valid dan unik.");
 export const settingsSchema = z.object({
   theme_key:z.enum(themeKeys).optional(),
   theme_options:z.object({photo:z.enum(photoShapes),compact:z.boolean(),pattern:z.boolean()}).partial().optional(),
@@ -98,13 +128,36 @@ export async function publicStore(
   return rows[0];
 }
 type ProductPage = { page: number; q: string; category: string; status: string; stock: string };
-export async function productList(db: DB, storeId: string, published = false, filter?: ProductPage) {
+export async function productList(db: DB, storeId: string, published = false, filter?: ProductPage, scope?: {slug:string} | {ids:string[]}) {
   const rows = await db.query(
-    `SELECT p.*,ss.category_icons ->> p.category AS category_icon,COALESCE((SELECT jsonb_agg(jsonb_build_object('id',v.id,'sku',v.sku,'option_label',v.option_label,'price_override_idr',v.price_override_idr,'image_url',v.image_url,'stock_qty',v.stock_qty,'reserved_qty',v.reserved_qty,'available_stock',v.stock_qty-v.reserved_qty,'status',v.status) ORDER BY v.option_label) FROM product_variants v WHERE v.store_id=p.store_id AND v.product_id=p.id ${published ? "AND v.status='active'" : ""}),'[]') AS variants FROM products p JOIN store_settings ss ON ss.store_id=p.store_id WHERE p.store_id=$1 ${published ? "AND p.status='active'" : ""} ${filter ? "AND ($2='' OR p.name ILIKE '%'||$2||'%' OR EXISTS(SELECT 1 FROM product_variants v WHERE v.store_id=p.store_id AND v.product_id=p.id AND v.sku ILIKE '%'||$2||'%')) AND ($3='' OR p.category=$3) AND ($4='all' OR p.status=$4) AND ($5='all' OR EXISTS(SELECT 1 FROM product_variants v WHERE v.store_id=p.store_id AND v.product_id=p.id AND v.status='active' AND v.stock_qty-v.reserved_qty<=CASE WHEN $5='empty' THEN 0 ELSE ss.low_stock_threshold END))" : ""} ORDER BY p.position,p.created_at DESC,p.id ${filter ? "LIMIT 26 OFFSET $6" : "LIMIT 1000"}`,
-    filter ? [storeId, filter.q, filter.category, filter.status, filter.stock, (filter.page-1)*25] : [storeId],
+    `SELECT p.*,ss.category_icons ->> p.category AS category_icon,COALESCE((SELECT jsonb_agg(jsonb_build_object('id',v.id,'option_ids',v.option_ids,'sku',v.sku,'option_label',v.option_label,'price_override_idr',v.price_override_idr,'image_url',v.image_url,'stock_qty',v.stock_qty,'reserved_qty',v.reserved_qty,'available_stock',v.stock_qty-v.reserved_qty,'status',v.status) ORDER BY v.option_label) FROM product_variants v WHERE v.store_id=p.store_id AND v.product_id=p.id AND v.retired_at IS NULL ${scope && 'ids' in scope ? 'AND v.id=ANY($2::uuid[])' : ''} ${published ? "AND v.status='active'" : ""}),'[]') AS variants FROM products p JOIN store_settings ss ON ss.store_id=p.store_id WHERE p.store_id=$1 ${scope ? 'slug' in scope ? 'AND p.slug=$2' : 'AND EXISTS(SELECT 1 FROM product_variants v WHERE v.store_id=p.store_id AND v.product_id=p.id AND v.id=ANY($2::uuid[]))' : ''} ${published ? "AND p.status='active'" : ""} ${filter ? "AND ($2='' OR p.name ILIKE '%'||$2||'%' OR EXISTS(SELECT 1 FROM product_variants v WHERE v.store_id=p.store_id AND v.product_id=p.id AND v.sku ILIKE '%'||$2||'%')) AND ($3='' OR p.category=$3) AND ($4='all' OR p.status=$4) AND ($5='all' OR EXISTS(SELECT 1 FROM product_variants v WHERE v.store_id=p.store_id AND v.product_id=p.id AND v.status='active' AND v.stock_qty-v.reserved_qty<=CASE WHEN $5='empty' THEN 0 ELSE ss.low_stock_threshold END))" : ""} ORDER BY p.position,p.created_at DESC,p.id ${filter ? "LIMIT 26 OFFSET $6" : "LIMIT 1000"}`,
+    filter ? [storeId, filter.q, filter.category, filter.status, filter.stock, (filter.page-1)*25] : scope ? [storeId, 'slug' in scope ? scope.slug : scope.ids] : [storeId],
   );
   return rows;
 }
+export async function catalogSummary(db: DB, sid: string) {
+  return db.query(
+    `SELECT p.id,p.slug,p.name,p.category,p.primary_image_url,
+       ss.category_icons ->> p.category AS category_icon,p.price_idr,
+       COALESCE(s.min_price,p.price_idr) AS min_price,
+       COALESCE(s.max_price,p.price_idr) AS max_price,
+       COALESCE(s.available_stock,0) AS available_stock,
+       s.variant_count
+     FROM products p JOIN store_settings ss ON ss.store_id=p.store_id
+     CROSS JOIN LATERAL (
+       SELECT min(COALESCE(v.price_override_idr,p.price_idr)) AS min_price,
+              max(COALESCE(v.price_override_idr,p.price_idr)) AS max_price,
+              sum(v.stock_qty-v.reserved_qty) AS available_stock,
+              count(*)::int AS variant_count
+       FROM product_variants v
+       WHERE v.product_id=p.id AND v.store_id=p.store_id AND v.status='active' AND v.retired_at IS NULL
+     ) s
+     WHERE p.store_id=$1 AND p.status='active'
+     ORDER BY p.position,p.created_at DESC,p.id LIMIT 1000`,
+    [sid],
+  );
+}
+
 export async function catalogRoutes(
   db: DB,
   request: Request,
@@ -337,12 +390,13 @@ export async function catalogRoutes(
       405,
       "Metode tidak tersedia.",
     );
-    const c = await body(request, productSchema);
+    const c = await body(request, productSchema, 600000);
     const productId = pid || crypto.randomUUID();
     for (const url of [
       c.primary_image_url,
       ...c.gallery.map((g) => g.url),
       ...c.variants.map((v) => v.image_url),
+      ...(c.variant_groups ?? []).flatMap(group => group.options.map(option => option.image_url)),
     ])
       if (url?.startsWith("/api/media/"))
         assert(
@@ -354,10 +408,11 @@ export async function catalogRoutes(
       await tx.query("SELECT id FROM stores WHERE id=$1 FOR UPDATE", [sid]);
       if (pid) {
         const found = await tx.query(
-          "SELECT id FROM products WHERE store_id=$1 AND id=$2 FOR UPDATE",
+          "SELECT id,variant_groups FROM products WHERE store_id=$1 AND id=$2 FOR UPDATE",
           [sid, pid],
         );
         assert(found[0], 404, "Produk tidak ditemukan.");
+        assert(found[0].variant_groups == null || c.variant_groups !== undefined, 409, "Muat ulang editor produk.");
         await tx.query(
           "UPDATE products SET slug=$3,name=$4,description=$5,price_idr=$6,category=$7,primary_image_url=$8,status=$9,updated_at=now() WHERE store_id=$1 AND id=$2",
           [
@@ -403,74 +458,67 @@ export async function catalogRoutes(
         "SELECT * FROM product_variants WHERE store_id=$1 AND product_id=$2 ORDER BY id FOR UPDATE",
         [sid, productId],
       );
-      for (const v of c.variants) {
-        const old = v.id ? existing.find((x) => x.id === v.id) : null;
-        assert(!v.id || old, 400, "Varian tidak ditemukan pada produk ini.");
-        assert(
-          v.stock_qty >= (old?.reserved_qty || 0),
-          409,
-          "Stok tidak boleh lebih kecil dari jumlah yang dipesan.",
-        );
-        const vid = v.id || crypto.randomUUID();
-        if (old)
-          await tx.query(
-            "UPDATE product_variants SET sku=$3,option_label=$4,price_override_idr=$5,stock_qty=$6,status=$7,image_url=$8 WHERE store_id=$1 AND product_id=$9 AND id=$2",
-            [
-              sid,
-              vid,
-              v.sku,
-              v.option_label,
-              v.price_override_idr,
-              v.stock_qty,
-              v.status,
-              v.image_url,
-              productId,
-            ],
-          );
-        else
-          await tx.query(
-            "INSERT INTO product_variants(id,store_id,product_id,sku,option_label,price_override_idr,stock_qty,status,image_url) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",
-            [
-              vid,
-              sid,
-              productId,
-              v.sku,
-              v.option_label,
-              v.price_override_idr,
-              v.stock_qty,
-              v.status,
-              v.image_url,
-            ],
-          );
-        const delta = v.stock_qty - (old?.stock_qty || 0);
-        if (delta)
-          await tx.query(
-            `INSERT INTO inventory_movements(id,store_id,variant_id,kind,quantity_delta,actor_id) VALUES($1,$2,$3,$4,$5,$6)`,
-            [
-              crypto.randomUUID(),
-              sid,
-              vid,
-              old ? "adjustment" : "initial",
-              delta,
-              user.id,
-            ],
-          );
-      }
-      for (const old of existing)
-        if (!c.variants.some((v) => v.id === old.id)) {
-          assert(
-            old.reserved_qty === 0,
-            409,
-            "Varian masih memiliki reservasi pesanan.",
-          );
-          await tx.query(
-            `UPDATE product_variants SET status='inactive' WHERE store_id=$1 AND id=$2`,
-            [sid, old.id],
-          );
+      const byId = new Map(existing.map(row => [row.id, row]));
+      const structured = c.variant_groups !== undefined;
+      const rows = c.variants.map(variant => {
+        const old = variant.id ? byId.get(variant.id) : undefined;
+        assert(!variant.id || (old && !old.retired_at), 400, "SKU tidak ditemukan pada produk ini.");
+        if (old && variant.stock_qty !== undefined && (structured || variant.stock_qty !== old.stock_qty)) {
+          assert(variant.expected_stock === old.stock_qty, 409, "Stok berubah. Muat ulang produk sebelum menyesuaikan stok.");
         }
+        const stock = variant.stock_qty ?? old?.stock_qty ?? 0;
+        assert(stock >= (old?.reserved_qty ?? 0), 409, "Stok tidak boleh di bawah jumlah yang dipesan.");
+        const ids = structured ? [...(variant.option_ids ?? [])].sort() : null;
+        return {
+          id: variant.id ?? crypto.randomUUID(),
+          sku: variant.sku,
+          option_label: ids ? combinationLabel(c.variant_groups!, ids) : variant.option_label,
+          option_ids: ids,
+          price_override_idr: variant.price_override_idr,
+          stock_qty: stock,
+          status: variant.status,
+          image_url: variant.image_url,
+          delta: stock - (old?.stock_qty ?? 0),
+          movement_id: crypto.randomUUID(),
+          kind: old ? "adjustment" : "initial",
+        };
+      });
+      const retained = rows.map(row => row.id);
+      if (!structured) {
+        assert(existing.every(row => retained.includes(row.id) || row.reserved_qty === 0), 409, "Varian masih memiliki reservasi pesanan.");
+      }
       await tx.query(
-        "UPDATE products SET gallery=$3 WHERE store_id=$1 AND id=$2",
-        [sid, productId, JSON.stringify(c.gallery)],
+        `UPDATE product_variants SET status='inactive',
+           retired_at=CASE WHEN $4::boolean THEN COALESCE(retired_at,now()) ELSE retired_at END
+         WHERE store_id=$1 AND product_id=$2 AND NOT(id=ANY($3::uuid[]))`,
+        [sid, productId, retained, structured],
+      );
+      if (structured) {
+        // Clear mappings temporarily when remapping an existing SKU in the same transaction.
+        await tx.query(
+          "UPDATE product_variants SET option_ids=NULL WHERE store_id=$1 AND product_id=$2 AND id=ANY($3::uuid[]) AND option_ids IS NOT NULL",
+          [sid, productId, retained],
+        );
+      }
+      const data = JSON.stringify(rows);
+      await tx.query(
+        `INSERT INTO product_variants(id,store_id,product_id,sku,option_label,option_ids,price_override_idr,stock_qty,status,image_url)
+         SELECT r.id,$1,$2,r.sku,r.option_label,r.option_ids,r.price_override_idr,r.stock_qty,r.status,r.image_url
+         FROM jsonb_to_recordset($3::jsonb) AS r(id uuid,sku text,option_label text,option_ids uuid[],price_override_idr bigint,stock_qty integer,status text,image_url text)
+         ON CONFLICT(id) DO UPDATE SET sku=EXCLUDED.sku,option_label=EXCLUDED.option_label,option_ids=EXCLUDED.option_ids,
+           price_override_idr=EXCLUDED.price_override_idr,stock_qty=EXCLUDED.stock_qty,status=EXCLUDED.status,image_url=EXCLUDED.image_url
+         WHERE product_variants.store_id=$1 AND product_variants.product_id=$2`,
+        [sid, productId, data],
+      );
+      await tx.query(
+        `INSERT INTO inventory_movements(id,store_id,variant_id,kind,quantity_delta,actor_id)
+         SELECT r.movement_id,$1,r.id,r.kind,r.delta,$2
+         FROM jsonb_to_recordset($3::jsonb) AS r(id uuid,movement_id uuid,kind text,delta integer) WHERE r.delta<>0`,
+        [sid, user.id, data],
+      );
+      await tx.query(
+        "UPDATE products SET gallery=$3,variant_groups=$4 WHERE store_id=$1 AND id=$2",
+        [sid, productId, JSON.stringify(c.gallery), structured ? JSON.stringify(c.variant_groups) : null],
       );
       await audit(
         tx,
