@@ -7,11 +7,12 @@ import { audit, requireUser, storeAccess, type Identity } from "./auth";
 import { entitlement, incrementUsage } from "./billing";
 import { MAX_SKUS, MAX_VARIANT_GROUPS, combinationKey, combinationLabel } from "../../shared/variants";
 
+const optionIdSchema = id.transform(value => value.toLowerCase());
 const groupSchema = z.object({
-  id,
+  id: optionIdSchema,
   name: z.string().trim().min(1).max(60),
   options: z.array(z.object({
-    id,
+    id: optionIdSchema,
     label: z.string().trim().min(1).max(160),
     image_url: safeURL.nullable().optional(),
   })).min(1).max(MAX_SKUS),
@@ -23,7 +24,7 @@ const variantSchema = z.object({
   price_override_idr: money.nullable().default(null),
   stock_qty: z.number().int().min(0).max(100000).optional(),
   expected_stock: z.number().int().min(0).optional(),
-  option_ids: z.array(id).max(MAX_VARIANT_GROUPS).optional(),
+  option_ids: z.array(optionIdSchema).max(MAX_VARIANT_GROUPS).optional(),
   status: z.enum(["active", "inactive"]).default("active"),
   image_url: safeURL.nullable().default(null),
 });
@@ -398,7 +399,7 @@ export async function catalogRoutes(
       405,
       "Metode tidak tersedia.",
     );
-    const c = await body(request, productSchema, 600000);
+    const c = await body(request, productSchema, 2_500_000);
     const productId = pid || crypto.randomUUID();
     for (const url of [
       c.primary_image_url,

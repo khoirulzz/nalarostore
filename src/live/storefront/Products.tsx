@@ -88,7 +88,7 @@ export function ProductTile({
     </article>
   );
 }
-function useVariantSelection(product: Product, lines: CartLine[]) {
+function useVariantSelection(product: Product) {
   const groups = variantGroupsFor(product.variant_groups, product.variants);
   const [selection, setSelection] = useState<Selection>({});
   const complete = groups.every(group => !!selection[group.id]);
@@ -107,7 +107,7 @@ function useVariantSelection(product: Product, lines: CartLine[]) {
   function availability(group: string, id: string) {
     const matches = compatible(product.variants, groups, { ...selection, [group]: id });
     if (!matches.length) return "Tidak cocok";
-    return matches.some(candidate => remaining(candidate, lines) > 0) ? "" : "Habis";
+    return matches.some(candidate => available(candidate) > 0) ? "" : "Habis";
   }
   return { groups, selection, toggle, variant, image, availability };
 }
@@ -145,7 +145,7 @@ export function QuickAddSheet({
   actions: ProductActions;
   close: () => void;
 }) {
-  const picker = useVariantSelection(p, actions.lines);
+  const picker = useVariantSelection(p);
   const v = picker.variant, room = remaining(v, actions.lines);
   const [quantity, setQuantity] = useState(1);
   return (
@@ -201,7 +201,7 @@ export function StoreProduct({
 }) {
   const navigate = useNavigate(),
     gallery = useRef<HTMLDivElement>(null);
-  const picker = useVariantSelection(p, actions.lines);
+  const picker = useVariantSelection(p);
   const [quantity, setQuantity] = useState(1),
     [photo, setPhoto] = useState(0),
     [shareStatus, setShareStatus] = useState("");

@@ -246,6 +246,7 @@ export function VariantBuilder({
           }}>Isi kombinasi yang belum dibuat</button>}
         </div>
         {groups.length === 0 && <p className="vb-note">Produk memakai satu SKU dan tidak menampilkan pilihan varian.</p>}
+        {groups.some(group => !group.options.length) && rows.some(row => row.id) && <p className="vb-note">SKU lama mengikuti pilihan pertama pada kelompok baru. Kombinasi tambahan dimulai dari stok nol.</p>}
         <div className="vb-filters">
           <label>Cari kombinasi<input type="search" value={search} onChange={event => {setSearch(event.target.value);setPage(0);}} /></label>
           {groups.map(group => <label key={group.id}>{group.name || "Kelompok"}<select value={filters[group.id] ?? ""} onChange={event => {setFilters({...filters,[group.id]:event.target.value});setPage(0);}}><option value="">Semua</option>{group.options.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label>)}
