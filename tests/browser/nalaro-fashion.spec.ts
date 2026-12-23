@@ -15,7 +15,7 @@ test("Nalaro Fashion renders ten local product images and responsive commerce pa
   });
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(base);
-  await expect(page.locator(".sf-hero h1")).toHaveText(
+  await expect(page.locator(".ns-slide.current strong")).toHaveText(
     "Batik, untuk setiap cerita.",
   );
   await expect(page.locator(".sf-product-tile")).toHaveCount(10);

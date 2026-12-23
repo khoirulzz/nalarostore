@@ -68,7 +68,7 @@ test("loading, retry, empty storefront and buyer registration remain accessible 
   await expect(
     page.getByRole("heading", { name: "Koleksi sedang disiapkan." }),
   ).toBeVisible();
-  await expect(page.locator(".sf-hero")).toHaveCSS("color", "rgb(21, 21, 21)");
+  await expect(page.locator(".ns-slide.current strong")).toHaveText("Selamat datang di toko kami.");
   for (const viewport of [
     { width: 320, height: 568 },
     { width: 390, height: 844 },

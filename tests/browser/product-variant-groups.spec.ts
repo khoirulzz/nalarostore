@@ -36,7 +36,7 @@ test("grouped choices share the same availability across themes, mobile, detail 
       await page.setViewportSize({width,height:850});
       await page.goto(base + "/product/shockbreaker");
       await expect(page.getByRole("heading",{name:"Shockbreaker",exact:true})).toBeVisible();
-      await expect(page.getByRole("button",{name:"Tambah ke keranjang",exact:true})).toBeDisabled();
+      await expect(page.getByRole("button",{name:"Tambah ke keranjang",exact:true}).filter({visible:true}).first()).toBeDisabled();
       const before = requests;
       await page.getByRole("button",{name:"Vario",exact:true}).click();
       await expect(page.getByRole("button",{name:/Merah.*Tidak cocok/})).toBeDisabled();

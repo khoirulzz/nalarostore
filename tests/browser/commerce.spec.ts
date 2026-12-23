@@ -105,6 +105,7 @@ test("merchant → product → guest checkout → manual verification → comple
     ),
   ).toBe(true);
   await page.getByLabel("Nama produk").fill("Kaos Browser");
+  await page.getByLabel("Kategori",{exact:true}).fill("Pakaian");
   await page.getByLabel("Link produk").fill("kaos-browser");
   await page.getByLabel("Harga (Rp)", { exact: true }).fill("120000");
   await page.getByLabel("SKU", { exact: true }).fill("BROWSER-M");
@@ -362,7 +363,7 @@ test("Seller Center motion fits phones and desktop, respects reduced motion and 
     const section = page.locator("#seller-center");
     await section.scrollIntoViewIfNeeded();
     await expect(
-      section.getByRole("heading", { name: /Tokomu ikut jalan/ }),
+      section.getByRole("heading", { name: /Kelola tokomu dari mana saja/ }),
     ).toBeVisible();
     await expect(section.locator("#omzet")).toBeVisible();
     await expect(section.getByRole("button")).toHaveCount(0);

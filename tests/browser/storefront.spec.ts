@@ -142,7 +142,7 @@ test("storefront discovery, variants, cart undo, saved products and inline buyer
   page.on("pageerror", (e) => errors.push(e.message));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(base);
-  await expect(page.locator(".sf-hero h1")).toHaveText(
+  await expect(page.locator(".ns-slide.current strong")).toHaveText(
     "Untuk hari yang lebih sederhana.",
   );
   for (const width of [320, 390, 768, 1440]) {
