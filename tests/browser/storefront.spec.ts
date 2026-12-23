@@ -203,7 +203,7 @@ test("storefront discovery, variants, cart undo, saved products and inline buyer
   await page.goBack();
   await expect(page.locator(".sf-product-tile")).toHaveCount(3);
   await expect(
-    page.getByRole("button", { name: "Tambah Scarf Tenun ke keranjang" }),
+    page.locator(".sf-product-tile").filter({hasText:"Scarf Tenun"}).locator(".sf-quick-add"),
   ).toBeDisabled();
   await page
     .getByRole("button", {

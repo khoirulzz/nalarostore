@@ -47,7 +47,13 @@ test("grouped choices share the same availability across themes, mobile, detail 
       await expect(page.locator(".pdp-price")).toContainText("219.000");
       await expect(page.locator(".sf-gallery img").first()).toHaveAttribute("src",/tenun/);
       expect(requests).toBe(before);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      const layout = await page.evaluate(() => ({
+        width: innerWidth,
+        scroll: document.documentElement.scrollWidth,
+        overflow: [...document.querySelectorAll("main *")].filter(el => el.getBoundingClientRect().right > innerWidth + 2)
+          .slice(0,8).map(el => [el.tagName, String(el.className), Math.round(el.getBoundingClientRect().right)]),
+      }));
+      expect(layout.scroll, `${theme} ${width}: ${JSON.stringify(layout)}`).toBeLessThanOrEqual(layout.width);
       await page.getByRole("button",{name:"Vario",exact:true}).click();
       await expect(page.getByRole("button",{name:"Tambah ke keranjang",exact:true})).toBeDisabled();
     }

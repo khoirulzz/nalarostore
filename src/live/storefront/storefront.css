@@ -238,7 +238,7 @@
   color: var(--store-on-accent);
 }
 .live-store.sf-store .sf-hero.with-photo {
-  grid-template-columns: 1.15fr 1fr;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
   color: var(--sf-ink);
   background: #eeeee7;
   min-height: 0;
@@ -903,6 +903,7 @@
 }
 .sf-dialog .sf-variants,
 .live-store .sf-variants {
+  min-inline-size: 0;
   border: 0;
   padding: 0;
   margin: 0 0 18px;
@@ -922,6 +923,8 @@
 }
 .sf-dialog .size-options button,
 .live-store .sf-variants button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
   min-width: 48px;
   min-height: 44px;
   padding: 10px 14px;
@@ -1045,6 +1048,8 @@
 }
 .live-store .sf-gallery {
   display: flex;
+  min-width: 0;
+  width: 100%;
   overflow-x: auto;
   scroll-snap-type: x mandatory;
   scrollbar-width: none;
@@ -1900,4 +1905,10 @@
   .live-store .sf-skeleton {
     animation: none;
   }
+}
+
+.live-store .sf-pdp .pdp-gallery,
+.live-store .sf-pdp .pdp-info {
+  min-width: 0;
+  max-width: 100%;
 }
