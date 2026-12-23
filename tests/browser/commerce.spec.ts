@@ -362,7 +362,7 @@ test("Seller Center motion fits phones and desktop, respects reduced motion and 
     const section = page.locator("#seller-center");
     await section.scrollIntoViewIfNeeded();
     await expect(
-      section.getByRole("heading", { name: /Tokomu ikut jalan/ }),
+      section.getByRole("heading", { name: /Kelola tokomu dari mana saja/ }),
     ).toBeVisible();
     await expect(section.locator("#omzet")).toBeVisible();
     await expect(section.getByRole("button")).toHaveCount(0);
