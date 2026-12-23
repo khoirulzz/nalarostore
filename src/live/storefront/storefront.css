@@ -1817,6 +1817,7 @@
 }
 @media (min-width: 768px) {
   .live-store.sf-store .sf-pdp .pdp-layout {
+    display: grid;
     grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr);
     gap: clamp(22px, 4vw, 58px);
   }

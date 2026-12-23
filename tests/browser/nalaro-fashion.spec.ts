@@ -207,7 +207,10 @@ test("demo product keeps its image and purchase actions in view and exposes prod
   const gallery = page.locator(".sf-gallery");
   await expect(gallery).toBeVisible();
   const rect = await gallery.boundingBox();
+  const actions = await page.locator(".sf-purchase-actions").boundingBox();
   expect(rect!.y + rect!.height).toBeLessThan(720);
+  expect(actions!.x).toBeGreaterThan(rect!.x + rect!.width);
+  expect(actions!.y + actions!.height).toBeLessThan(720);
   await expect(page.getByText("Toko demo",{exact:true})).toBeVisible();
   await expect(page.getByRole("button",{name:"Pesan sekarang",exact:true})).toBeVisible();
   await expect(page.getByRole("button",{name:"Tambah ke keranjang",exact:true})).toBeVisible();
