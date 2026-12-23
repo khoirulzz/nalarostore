@@ -88,8 +88,8 @@ function DemoChat({
       {
         buyer: false,
         text: request
-          ? `Untuk ${request.product.name}, kamu bisa melihat ukuran dan stok contoh pada pilihan produk. Ini balasan simulasi untuk mencoba chat toko.`
-          : "Terima kasih sudah mencoba chat Nalaro Fashion. Pilih produk untuk melihat ukuran dan stok contohnya. Ini balasan simulasi, bukan pesan dari penjual.",
+          ? `Ukuran dan stok ilustrasi ${request.product.name} tersedia di pilihan produk.`
+          : "Pilih produk untuk melihat pilihan ukuran dan stok ilustrasi.",
       },
     ]);
     setDraft("");
@@ -114,7 +114,7 @@ function DemoChat({
           <header>
             <div>
               <strong>Nalaro Fashion</strong>
-              <p>Chat simulasi · Pesan tidak dikirim</p>
+              <p>Chat demo. Pesan tidak dikirim ke penjual.</p>
             </div>
             <button
               type="button"
@@ -151,7 +151,7 @@ function DemoChat({
                 key={i}
                 className={m.buyer ? "nf-chat-message mine" : "nf-chat-message"}
               >
-                <small>{m.buyer ? "Kamu" : "Balasan contoh"}</small>
+                <small>{m.buyer ? "Kamu" : "Balasan otomatis"}</small>
                 <p>{m.text}</p>
               </div>
             ))}
@@ -181,7 +181,7 @@ function DemoComplete({ receipt }: { receipt: DemoOrder | null }) {
     return (
       <section className="store-shell sf-empty">
         <Icon name="bag" size={38} />
-        <h1>Belum ada simulasi pesanan.</h1>
+        <h1>Belum ada contoh pesanan.</h1>
         <p>Tambahkan produk ke keranjang untuk mencoba alur pemesanan.</p>
         <Link className="store-outline-button" to={fashionBase + "/catalog"}>
           Jelajahi koleksi
@@ -194,13 +194,12 @@ function DemoComplete({ receipt }: { receipt: DemoOrder | null }) {
       <div className="nf-complete-mark">
         <Icon name="check" size={30} />
       </div>
-      <p className="sf-eyebrow">Demo Nalaro Fashion</p>
-      <h1>Simulasi pesanan selesai.</h1>
+      <h1>Contoh pesanan selesai.</h1>
       <p>Tidak ada pesanan nyata atau pembayaran yang perlu dilakukan.</p>
       <div className="nf-receipt">
         <header>
           <strong>{receipt.number}</strong>
-          <span>Ringkasan contoh</span>
+          <span>Rincian pesanan</span>
         </header>
         {receipt.items.map((i, index) => (
           <div className="checkout-line" key={index}>
@@ -221,12 +220,12 @@ function DemoComplete({ receipt }: { receipt: DemoOrder | null }) {
           <span>
             {receipt.method === "pickup"
               ? "Ambil di toko"
-              : "Kurir toko (contoh)"}
+              : "Kurir toko"}
           </span>
           <strong>{rupiah(receipt.shipping)}</strong>
         </div>
         <div className="checkout-line nf-receipt-total">
-          <span>Total simulasi</span>
+          <span>Total</span>
           <strong>{rupiah(subtotal + receipt.shipping)}</strong>
         </div>
       </div>

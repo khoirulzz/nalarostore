@@ -369,8 +369,7 @@ export function LiveStore({
       </a>
       {demo && (
         <div className="sf-demo-banner">
-          <span>Demo Nalaro Fashion</span>
-          <span>10 produk contoh · Checkout simulasi</span>
+          <span>Toko demo</span>
           <Link to="/">
             Tentang Nalaro <Icon name="arrow-up-right" size={13} />
           </Link>

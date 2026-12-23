@@ -148,10 +148,10 @@ export function StoreCheckout({
       <Link to={base + "/cart"} className="back-link">
         ← Kembali ke keranjang
       </Link>
-      <h1>{demo ? "Coba alur pemesanan." : "Selesaikan pemesanan."}</h1>
+      <h1>{demo ? "Pemesanan demo" : "Selesaikan pemesanan."}</h1>
       <p>
         {demo
-          ? "Gunakan data contoh. Tidak ada pesanan atau pembayaran nyata; data kontak tidak dikirim atau disimpan."
+          ? "Gunakan data contoh. Pesanan dan pembayaran tidak diproses, dan data kontak tidak dikirim atau disimpan."
           : "Bayar melalui rekening atau QRIS toko setelah pesanan diterima."}
       </p>
       <nav className="sf-checkout-progress" aria-label="Bagian checkout">
@@ -393,7 +393,7 @@ export function StoreCheckout({
           >
             {busy
               ? "Mengirim pesanan…"
-              : (demo ? "Simulasikan pesanan · " : "Buat pesanan · ") +
+              : (demo ? "Buat contoh pesanan · " : "Buat pesanan · ") +
                 rupiah(total)}
           </button>
         </div>

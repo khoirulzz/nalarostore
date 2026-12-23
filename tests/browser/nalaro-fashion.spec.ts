@@ -149,7 +149,7 @@ test("Nalaro Fashion supports quick-add, wishlist, demo chat and checkout withou
     /Kemeja Batik Parang Sogan/,
   );
   await chat.getByRole("button", { name: "Kirim pesan demo" }).click();
-  await expect(chat.getByRole("log")).toContainText("balasan simulasi");
+  await expect(chat.getByRole("log")).toContainText("stok ilustrasi");
   await chat.getByRole("button", { name: "Tutup panel chat" }).click();
   await page.goto(base + "/cart");
   await expect(page.locator(".cart-line")).toHaveCount(2);
@@ -168,10 +168,10 @@ test("Nalaro Fashion supports quick-add, wishlist, demo chat and checkout withou
   await page
     .getByLabel("Alamat lengkap", { exact: true })
     .fill("ALAMAT CONTOH YANG TIDAK DISIMPAN");
-  await page.getByRole("button", { name: /Simulasikan pesanan/ }).click();
+  await page.getByRole("button", { name: /Buat contoh pesanan/ }).click();
   await expect(page).toHaveURL(base + "/complete");
   await expect(
-    page.getByRole("heading", { name: "Simulasi pesanan selesai." }),
+    page.getByRole("heading", { name: "Contoh pesanan selesai." }),
   ).toBeVisible();
   await expect(page.locator(".nf-receipt-total")).toContainText("Rp 503.000");
   await expect(
@@ -183,7 +183,7 @@ test("Nalaro Fashion supports quick-add, wishlist, demo chat and checkout withou
   });
   await page.reload();
   await expect(
-    page.getByRole("heading", { name: "Simulasi pesanan selesai." }),
+    page.getByRole("heading", { name: "Contoh pesanan selesai." }),
   ).toBeVisible();
   const storage = await page.evaluate(() =>
     JSON.stringify({
@@ -199,4 +199,22 @@ test("Nalaro Fashion supports quick-add, wishlist, demo chat and checkout withou
   ])
     expect(storage).not.toContain(secret);
   expect(apiRequests).toEqual([]);
+});
+
+test("demo product keeps its image and purchase actions in view and exposes product details", async ({page}) => {
+  await page.setViewportSize({width:1280,height:720});
+  await page.goto(base + "/product/kebaya-ivory-laras");
+  const gallery = page.locator(".sf-gallery");
+  await expect(gallery).toBeVisible();
+  const rect = await gallery.boundingBox();
+  expect(rect!.y + rect!.height).toBeLessThan(720);
+  await expect(page.getByText("Toko demo",{exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Pesan sekarang",exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Tambah ke keranjang",exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Tanya produk ke penjual",exact:true})).toBeVisible();
+  await page.getByText("Ulasan",{exact:true}).click();
+  await expect(page.getByText("Ulasan produk belum tersedia.")).toBeVisible();
+  await page.setViewportSize({width:390,height:844});
+  await page.evaluate(() => window.scrollTo(0, 0));
+  expect(await page.locator(".sf-purchase-actions").evaluate(el => getComputedStyle(el).position)).toBe("fixed");
 });
