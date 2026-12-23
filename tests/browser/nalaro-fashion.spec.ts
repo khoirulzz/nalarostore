@@ -155,7 +155,7 @@ test("Nalaro Fashion supports quick-add, wishlist, demo chat and checkout withou
   await expect(page.locator(".cart-line")).toHaveCount(2);
   await page.getByRole("link", { name: "Lanjut ke checkout" }).click();
   await expect(
-    page.getByRole("heading", { name: "Coba alur pemesanan." }),
+    page.getByRole("heading", { name: "Pemesanan demo" }),
   ).toBeVisible();
   await page
     .getByLabel("Nama lengkap", { exact: true })
