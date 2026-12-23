@@ -104,11 +104,12 @@ function useVariantSelection(product: Product, lines: CartLine[]) {
       return next;
     });
   }
-  function canSelect(group: string, id: string) {
-    return compatible(product.variants, groups, { ...selection, [group]: id })
-      .some(candidate => remaining(candidate, lines) > 0);
+  function availability(group: string, id: string) {
+    const matches = compatible(product.variants, groups, { ...selection, [group]: id });
+    if (!matches.length) return "Tidak cocok";
+    return matches.some(candidate => remaining(candidate, lines) > 0) ? "" : "Habis";
   }
-  return { groups, selection, toggle, variant, image, canSelect };
+  return { groups, selection, toggle, variant, image, availability };
 }
 
 function VariantOptions({
@@ -120,14 +121,14 @@ function VariantOptions({
       <div className="size-options">
         {group.options.map(option => {
           const selected = picker.selection[group.id] === option.id;
-          const available = picker.canSelect(group.id, option.id);
+          const unavailable = picker.availability(group.id, option.id);
           return (
             <button type="button" key={option.id} aria-pressed={selected}
-              disabled={!available && !selected}
+              disabled={!!unavailable && !selected}
               className={selected ? "selected" : ""}
               onClick={() => { picker.toggle(group.id, option.id); onChange?.(); }}>
               {option.label}
-              {!available && <small> · Tidak tersedia</small>}
+              {unavailable && <small> · {unavailable}</small>}
             </button>
           );
         })}

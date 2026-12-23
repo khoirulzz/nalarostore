@@ -249,7 +249,7 @@ test("storefront discovery, variants, cart undo, saved products and inline buyer
       },
     }),
   );
-  await page.route("**/api/public/stores/toko-lain-ui/products", (r) =>
+  await page.route("**/api/public/stores/toko-lain-ui/products*", (r) =>
     r.fulfill({ json: { products: [] } }),
   );
   await page.goto("/s/toko-lain-ui/wishlist");

@@ -46,7 +46,7 @@ test("loading, retry, empty storefront and buyer registration remain accessible 
       },
     });
   });
-  await page.route("**/api/public/stores/toko-kosong-ui/products", (r) =>
+  await page.route("**/api/public/stores/toko-kosong-ui/products*", (r) =>
     r.fulfill({ json: { products: [] } }),
   );
   await page.goto(base);

@@ -23,7 +23,7 @@ export function variantGroupsFor(
   variants: { id?: string; option_label: string }[],
 ): VariantGroup[] {
   if (groups) return groups;
-  if (!variants.length || (variants.length === 1 && variants[0].option_label === "Default")) return [];
+  if (variants.length <= 1) return [];
   return [{
     id: "legacy",
     name: "Pilihan produk",

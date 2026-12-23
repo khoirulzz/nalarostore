@@ -25,7 +25,7 @@ describe("variant compatibility", () => {
     expect(combinationKey(["33","black","vario"])).toBe(combinationKey(["vario","black","33"]));
     expect(combinationPhoto(groups, rows[1].option_ids)).toBe("black.webp");
     expect(variantGroupsFor(null,[{id:"default",option_label:"Default"}])).toEqual([]);
-    expect(variantGroupsFor(null,[{id:"a",option_label:"Black / M"}])[0].options).toEqual([{id:"a",label:"Black / M"}]);
+    expect(variantGroupsFor(null,[{id:"a",option_label:"Black / M"},{id:"b",option_label:"White / L"}])[0].options).toEqual([{id:"a",label:"Black / M"},{id:"b",label:"White / L"}]);
   });
 });
 
