@@ -130,20 +130,21 @@ export function LiveStore({
     }
   });
   const splitCatalog = !demo && !preview && !isTracking;
+  const [stockRevision, setStockRevision] = useState(0);
   const detailSlug = path.startsWith("/product/") ? path.slice("/product/".length) : "";
   const detail = useData<{product: Product}>(
     splitCatalog && detailSlug ? endpoint + "/products?detail=" + encodeURIComponent(detailSlug) : null,
-    revision,
+    revision + stockRevision,
   );
   const quickDetail = useData<{product: Product}>(
     splitCatalog && quickProduct ? endpoint + "/products?detail=" + encodeURIComponent(quickProduct.slug) : null,
-    revision,
+    revision + stockRevision,
   );
   const cartIds = lines.map(line => line.variant_id)
     .filter(id => /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id)).sort().join(",");
   const cartDetail = useData<{products: Product[]}>(
     splitCatalog && cartIds ? endpoint + "/products?variants=" + encodeURIComponent(cartIds) : null,
-    revision,
+    revision + stockRevision,
   );
   useEffect(() => {
     if (!splitCatalog) return;
@@ -151,7 +152,8 @@ export function LiveStore({
     const refresh = () => {
       if (document.visibilityState === "visible" && Date.now() - refreshedAt >= 30000) {
         refreshedAt = Date.now();
-        setRevision(value => value + 1);
+        if (detailSlug || quickProduct || cartIds) setStockRevision(value => value + 1);
+        else setRevision(value => value + 1);
       }
     };
     document.addEventListener("visibilitychange", refresh);
@@ -162,7 +164,11 @@ export function LiveStore({
       window.removeEventListener("focus", refresh);
       window.clearInterval(interval);
     };
-  }, [splitCatalog]);
+  }, [splitCatalog, detailSlug, quickProduct, cartIds]);
+  useEffect(() => {
+    if (splitCatalog && cartIds && path === "/checkout") setStockRevision(value => value + 1);
+  }, [splitCatalog, cartIds, path]);
+
   const linesRef = useRef(lines),
     noticeId = useRef(0);
   const authReturn = useRef("store-account");

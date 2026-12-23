@@ -85,19 +85,21 @@ function combinations(groups: VariantGroup[]) {
   return rows;
 }
 
-function reconcile(draft: VariantDraft, groups: VariantGroup[]): VariantDraft | null {
+export function reconcileVariantGroups(draft: VariantDraft, groups: VariantGroup[]): VariantDraft | null {
   const next = combinations(groups);
   if (!next) return null;
   if (next.length === 0) return { ...draft, groups };
   const oldKeys = new Map(draft.rows.map(row => [combinationKey(row.option_ids), row]));
-  const validIds = new Set(groups.flatMap(group => group.options.map(option => option.id)));
   const previousIds = new Set(draft.groups.flatMap(group => group.options.map(option => option.id)));
   const used = new Set<DraftSku>();
   const rows = next.flatMap(ids => {
     const exact = oldKeys.get(combinationKey(ids));
     const previous = exact || draft.rows.find(row =>
-      !used.has(row) && combinationKey(row.option_ids.filter(id => validIds.has(id))) ===
-        combinationKey(ids.filter(id => previousIds.has(id))),
+      !used.has(row) && groups.every(group => {
+        const oldGroup = draft.groups.find(previous => previous.id === group.id);
+        const oldOption = oldGroup?.options.find(option => row.option_ids.includes(option.id));
+        return !oldOption || ids.includes(oldOption.id);
+      }),
     );
     if (previous) {
       used.add(previous);
@@ -139,7 +141,7 @@ export function VariantBuilder({
   const currentPage = Math.min(page, Math.max(0, Math.ceil(filtered.length / pageSize) - 1));
   function updateGroups(next: VariantGroup[], rebuild = false) {
     setMessage("");
-    const draft = rebuild ? reconcile(value, next) : { groups: next, rows };
+    const draft = rebuild ? reconcileVariantGroups(value, next) : { groups: next, rows };
     if (!draft) return setMessage("Jumlah kombinasi melebihi batas 500 SKU. Kurangi pilihan.");
     change(draft);
     setPage(0);
@@ -217,6 +219,9 @@ export function VariantBuilder({
                   <div className="vb-option">
                     <label>Nama pilihan<input value={option.label} maxLength={160} onChange={event => modifyGroup(group.id, current => ({ ...current, options: current.options.map(item => item.id === option.id ? { ...item, label: event.target.value } : item) }))} /></label>
                     <label>URL foto pilihan<input value={option.image_url ?? ""} onChange={event => modifyGroup(group.id, current => ({ ...current, options: current.options.map(item => item.id === option.id ? { ...item, image_url: event.target.value || null } : item) }))} /></label>
+                    <label>Unggah foto pilihan<input type="file" accept="image/png,image/jpeg,image/webp" onChange={event => void updatePhoto(event.target.files?.[0], url => modifyGroup(group.id, current => ({
+                      ...current, options: current.options.map(item => item.id === option.id ? {...item,image_url:url} : item),
+                    })))} /></label>
                     <button type="button" onClick={() => {
                       if (window.confirm("Hapus pilihan dan keluarkan kombinasi terkait dari penjualan?")) {
                         modifyGroup(group.id, current => ({ ...current, options: current.options.filter(item => item.id !== option.id) }), true);

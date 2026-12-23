@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { beforeAll, afterAll, describe, it, expect, vi } from "vitest";
 import { startDB, newTestConnection } from "../scripts/test-db";
-import { type DB } from "../worker/lib/db";
+import { DB } from "../worker/lib/db";
 import { handleAPI, type RuntimeEnv } from "../worker";
 import { HttpError, token } from "../worker/lib/security";
 import { expireReservations, checkout } from "../worker/lib/commerce";
@@ -2640,17 +2640,42 @@ it("preserves SKU identity and stock across structured variant updates, and keep
   const publish = await request(url + "/publish","POST",{publish:true},operator.cookie);
   expect(publish.status,JSON.stringify(publish.body)).toBe(200);
   const publicProducts = "/api/public/stores/toko-varian/products";
-  const startLegacy = performance.now();
-  const legacy = await request(publicProducts);
-  const legacyMs = performance.now() - startLegacy;
-  const startCompact = performance.now();
-  const compact = await request(publicProducts + "?summary=1");
-  const compactMs = performance.now() - startCompact;
-  const bytes = (data: unknown) => new TextEncoder().encode(JSON.stringify(data)).length;
+  async function measure(path: string) {
+    const queries: { sql: string; values: unknown[] }[] = [];
+    const measured = new DB({
+      query(sql, values) {
+        queries.push({sql,values});
+        return db.client.query(sql, values);
+      },
+      end: async () => {},
+    });
+    const heapBefore = process.memoryUsage().heapUsed;
+    const start = performance.now();
+    const response = await handleAPI(measured, new Request("http://localhost" + path), env);
+    const payload = await response.text();
+    return {
+      status: response.status, data: JSON.parse(payload), queries,
+      bytes: new TextEncoder().encode(payload).length,
+      elapsedMs: performance.now() - start,
+      heapDeltaBytes: process.memoryUsage().heapUsed - heapBefore,
+    };
+  }
+  const legacy = await measure(publicProducts);
+  const compact = await measure(publicProducts + "?summary=1");
   expect(compact.status).toBe(200);
-  expect(compact.body.products.every((product: any) => !("variants" in product))).toBe(true);
-  expect(bytes(compact.body)).toBeLessThan(bytes(legacy.body) / 10);
-  console.info("Catalog fixture benchmark", { legacyBytes:bytes(legacy.body), compactBytes:bytes(compact.body), legacyMs, compactMs });
+  expect(compact.data.products.every((product: any) => !("variants" in product))).toBe(true);
+  expect(compact.bytes).toBeLessThan(legacy.bytes / 10);
+  const stats = ({bytes,elapsedMs,heapDeltaBytes,queries}: Awaited<ReturnType<typeof measure>>) =>
+    ({bytes,elapsedMs,heapDeltaBytes,queryCount:queries.length});
+  console.info("Catalog fixture benchmark", {legacy:stats(legacy), compact:stats(compact)});
+  if (process.env.TEST_DATABASE_URL) {
+    for (const [name, result] of [["legacy",legacy],["compact",compact]] as const) {
+      const query = result.queries.find(item => item.sql.includes("FROM products p JOIN store_settings"));
+      expect(query).toBeDefined();
+      const [plan] = await db.query("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + query!.sql, query!.values);
+      console.info("Catalog execution plan", name, JSON.stringify(plan["QUERY PLAN"]));
+    }
+  }
   const detail = await request(publicProducts + "?detail=uji-500");
   expect(detail.body.product.variants).toHaveLength(500);
   const sku = detail.body.product.variants[0].id;
