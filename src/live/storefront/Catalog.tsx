@@ -185,7 +185,7 @@ export function StoreCatalog({
   }
   function search(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const next = new URLSearchParams(params),
+    const next = new URLSearchParams(),
       q = String(new FormData(e.currentTarget).get("q") || "").trim();
     if (q) next.set("q", q);
     else next.delete("q");

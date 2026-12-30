@@ -44,6 +44,7 @@ test("live storefront requests only the buy-now SKU and sends only that line to 
   }, { id: inCart });
   await page.goto(base + "/product/produk-langsung");
   await page.getByRole("button", { name: "Tambah Produk langsung", exact: true }).click();
+  await expect.poll(() => lookups.includes(inCart)).toBe(true);
   lookups.length = 0;
   await page.getByRole("button", { name: "Pesan sekarang", exact: true }).click();
   await expect(page).toHaveURL(base + "/checkout?buy=" + chosen + "&qty=2");

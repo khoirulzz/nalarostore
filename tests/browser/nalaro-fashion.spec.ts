@@ -224,9 +224,8 @@ test("demo checkout rejects malformed phones, and resetting filters retains curr
   await page.getByRole("dialog").getByRole("button", { name: "Reset", exact: true }).click();
   await expect(page).toHaveURL(/category=Celana\+Batik&q=Kulot$/);
   await expect(page.locator(".sf-product-tile")).toHaveCount(1);
-  await page.getByRole("button", { name: "Cari produk di toko", exact: true }).click();
-  await page.getByRole("dialog").getByRole("searchbox").fill("Kebaya");
-  await page.getByRole("dialog").getByRole("button", { name: "Cari", exact: true }).click();
+  await page.getByRole("searchbox", { name: "Cari produk", exact: true }).fill("Kebaya");
+  await page.getByRole("button", { name: "Cari", exact: true }).click();
   await expect(page).toHaveURL(/catalog\?q=Kebaya$/);
   await expect(page.locator(".sf-product-tile")).not.toHaveCount(0);
   await page.goto(base + "/product/kebaya-ivory-laras");
