@@ -271,9 +271,12 @@ test("storefront discovery, variants, cart undo, saved products and inline buyer
   await expect(
     page.getByRole("link", { name: "Keranjang 3 item", exact: true }),
   ).toBeVisible();
+  // A full cart must block adding duplicates, not direct purchase of an independent quantity.
   await expect(
     page.getByRole("button", { name: "Tambah Tas Harian", exact: true }),
-  ).toBeDisabled();
+  ).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Tambah ke keranjang", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Pesan sekarang", exact: true })).toBeEnabled();
   await page.getByRole("button", { name: /Lihat foto 2:/ }).click();
   await expect(page.locator(".sf-gallery-count")).toHaveText("2 / 2");
   await expect
