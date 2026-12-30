@@ -178,6 +178,10 @@ test("merchant → product → guest checkout → manual verification → comple
   ).toBeVisible();
   await page.goto("/app/settings");
   await page.getByRole("button", { name: "Jeda toko", exact: true }).click();
+  const pauseDialog = page.getByRole("dialog", { name: "Jeda toko?" });
+  await expect(pauseDialog).toBeVisible();
+  await pauseDialog.getByRole("button", { name: "Jeda toko", exact: true }).click();
+  await expect(pauseDialog).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Terbitkan toko" }),
   ).toBeVisible();
