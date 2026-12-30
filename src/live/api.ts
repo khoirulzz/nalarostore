@@ -22,29 +22,61 @@ export async function api<T>(
   const firebase = needsAuth ? await import("../lib/firebase") : null;
   if (firebase) await firebase.authReady;
   const identity = firebase?.auth?.currentUser?.uid;
-  const response = await fetch(path, {
-    method,
-    signal,
-    credentials: "same-origin",
-    headers: {
-      ...(data ? { "content-type": "application/json" } : {}),
-      ...(firebase ? await firebase.authorizationHeaders() : {}),
-      ...adminContextHeaders(path),
-      ...extraHeaders,
-    },
-    body: data ? JSON.stringify(data) : undefined,
-  });
+  // Bound read latency so a slow connection never leaves dashboards loading forever.
+  // Do not automatically retry mutations: a disconnected response can hide success.
+  const read =
+    method.toUpperCase() === "GET" || method.toUpperCase() === "HEAD";
+  const headers = {
+    ...(data ? { "content-type": "application/json" } : {}),
+    ...(firebase ? await firebase.authorizationHeaders() : {}),
+    ...adminContextHeaders(path),
+    ...extraHeaders,
+  };
   if (firebase && identity !== firebase.auth?.currentUser?.uid)
     throw new APIError("Akun berubah. Muat ulang data untuk akun aktif.", 401);
+  const deadline = new AbortController();
+  const cancel = () => deadline.abort(signal?.reason);
+  if (signal?.aborted) cancel();
+  else signal?.addEventListener("abort", cancel, { once: true });
+  // Reads can be safely refreshed. Writes have more time for image-heavy or slow operations.
+  const timer = setTimeout(() => deadline.abort(), read ? 15000 : 60000);
+  let response: Response;
   let result: T & { error?: string };
   try {
-    result = await response.json();
-  } catch {
+    response = await fetch(path, {
+      method,
+      signal: deadline.signal,
+      credentials: "same-origin",
+      headers,
+      body: data ? JSON.stringify(data) : undefined,
+    });
+    try {
+      result = await response.json();
+    } catch (e) {
+      if (deadline.signal.aborted) throw e;
+      throw new APIError(
+        read
+          ? "Layanan belum tersedia. Coba muat ulang."
+          : "Respons tidak dapat dibaca. Periksa status data sebelum mencoba lagi.",
+        read ? response.status || 503 : 0,
+      );
+    }
+  } catch (e) {
+    if (signal?.aborted || e instanceof APIError) throw e;
     throw new APIError(
-      "API belum tersedia. Pastikan server aplikasi lengkap berjalan.",
-      response.status || 503,
+      read
+        ? deadline.signal.aborted
+          ? "Koneksi terlalu lambat. Coba muat ulang."
+          : "Koneksi terputus. Periksa internet dan coba lagi."
+        : "Koneksi terputus. Periksa apakah perubahan sudah tersimpan sebelum mencoba lagi.",
+      deadline.signal.aborted ? 408 : 0,
     );
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", cancel);
   }
+  if (firebase && identity !== firebase.auth?.currentUser?.uid)
+    throw new APIError("Akun berubah. Muat ulang data untuk akun aktif.", 401);
   if (!response.ok)
     throw new APIError(
       result.error || "Layanan belum tersedia.",

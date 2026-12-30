@@ -1,11 +1,32 @@
-import { useMemo, useEffect, useState, type FormEvent } from "react";
+import { useMemo, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "./navigation";
 import { CheckoutAccount, useBuyerSession } from "../BuyerAccount";
-import { api, rupiah, type Settings } from "../api";
+import { APIError, api, rupiah, type Settings } from "../api";
 import { type CheckoutItem } from "./Cart";
 import { available } from "./model";
 import { EmptyState } from "./Commerce";
 import { isCheckoutPhone } from "../../../shared/checkout-contact";
+
+// Keep a snapshot only in memory. Do not save buyer contact details to storage.
+// Retrying the identical request with its original key prevents duplicate orders
+// when the response was lost after the server committed the first request.
+type CheckoutPayload = {
+  idempotency_key: string;
+  items: { variant_id: string; quantity: number; expected_unit_price: number }[];
+  expected_total: number;
+  customer_name: FormDataEntryValue | null;
+  contact_email: FormDataEntryValue;
+  contact_phone: string;
+  address: FormDataEntryValue;
+  shipping_method: string;
+};
+type CheckoutAttempt = {
+  storageKey: string;
+  payload: CheckoutPayload;
+  items: CheckoutItem[];
+  shipping: number;
+  subtotal: number;
+};
 
 export function StoreCheckout({
   endpoint,
@@ -16,6 +37,8 @@ export function StoreCheckout({
   invalid,
   onComplete,
   refresh,
+  stockLoading = false,
+  stockError = "",
   onSignIn,
   platform,
   demo = false,
@@ -30,6 +53,8 @@ export function StoreCheckout({
   invalid: boolean;
   onComplete: (token: string) => void;
   refresh: () => void;
+  stockLoading?: boolean;
+  stockError?: string;
   onSignIn?: () => void;
   platform: boolean;
   demo?: boolean;
@@ -41,15 +66,18 @@ export function StoreCheckout({
     ),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const [pending, setPending] = useState<CheckoutAttempt | null>(null);
+  const sending = useRef(false);
+  const locked = busy || !!pending;
   const methodAllowed = method === "pickup" ? s.pickup_enabled : s.delivery_enabled;
   const stockChanged = items.some((item) => item.quantity > available(item.variant));
-  const canSubmit = enabled && !invalid && items.length > 0 && !stockChanged && methodAllowed;
+  const canSubmit = enabled && !invalid && items.length > 0 && !stockChanged && methodAllowed && !stockLoading && !stockError;
   useEffect(() => {
-    if (!methodAllowed) {
+    if (!methodAllowed && !locked) {
       if (s.pickup_enabled) setMethod("pickup");
       else if (s.delivery_enabled) setMethod("local_flat");
     }
-  }, [methodAllowed, s.pickup_enabled, s.delivery_enabled]);
+  }, [methodAllowed, s.pickup_enabled, s.delivery_enabled, locked]);
   const subtotal = items.reduce((a, i) => a + i.price * i.quantity, 0),
     shipping = method === "pickup" ? 0 : Number(s.shipping_fee_idr),
     total = subtotal + shipping;
@@ -69,9 +97,18 @@ export function StoreCheckout({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({}),
     [activeStep, setActiveStep] = useState(0);
   useEffect(() => {
-    if (buyer?.email)
+    if (!locked && buyer?.email)
       setContact((c) => (c.email ? c : { ...c, email: buyer.email || "" }));
-  }, [buyer?.email]);
+  }, [buyer?.email, locked]);
+  useEffect(() => {
+    if (!locked) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [locked]);
   const idempotency = useMemo(() => {
     let key: string | null = null;
     try {
@@ -89,7 +126,7 @@ export function StoreCheckout({
   }, [storageKey]);
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busy || !canSubmit) return;
+    if (sending.current || pending || !canSubmit) return;
     const form = e.currentTarget;
     const errors: Record<string, string> = {};
     const messages: Record<string, string> = {
@@ -124,41 +161,86 @@ export function StoreCheckout({
       onDemoComplete?.(method);
       return;
     }
+    const f = new FormData(e.currentTarget);
+    const attempt: CheckoutAttempt = {
+      storageKey,
+      items,
+      shipping,
+      subtotal,
+      payload: {
+        idempotency_key: idempotency,
+        items: items.map((i) => ({
+          variant_id: i.variant_id,
+          quantity: i.quantity,
+          expected_unit_price: i.price,
+        })),
+        expected_total: total,
+        customer_name: f.get("name"),
+        contact_email: f.get("email") || "",
+        contact_phone: contact.phone.trim(),
+        address: f.get("address") || "",
+        shipping_method: method,
+      },
+    };
+    await send(attempt);
+  }
+
+  async function send(attempt: CheckoutAttempt) {
+    if (sending.current || attempt.storageKey !== storageKey) return;
+    const retrying = !!pending;
+    sending.current = true;
     setBusy(true);
     setError("");
-    const f = new FormData(e.currentTarget);
+    setPending(attempt);
+    // A timed-out POST is not a definite rejection; replay the exact snapshot.
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 25000);
     try {
       const r = await api<{ tracking_token: string }>(
         endpoint + "/checkout",
         "POST",
-        {
-          idempotency_key: idempotency,
-          items: items.map((i) => ({
-            variant_id: i.variant_id,
-            quantity: i.quantity,
-            expected_unit_price: i.price,
-          })),
-          expected_total: total,
-          customer_name: f.get("name"),
-          contact_email: f.get("email") || "",
-          contact_phone: contact.phone.trim(),
-          address: f.get("address") || "",
-          shipping_method: method,
-        },
+        attempt.payload,
+        {},
+        controller.signal,
       );
+      if (!/^[a-f0-9]{64}$/.test(r.tracking_token))
+        throw new Error("Tautan pelacakan belum diterima.");
       try {
-        sessionStorage.removeItem(storageKey);
+        sessionStorage.removeItem(attempt.storageKey);
       } catch {
         /* order is already durable */
       }
+      setPending(null);
       onComplete(r.tracking_token);
     } catch (e) {
-      setError((e as Error).message);
+      const referenceConflict = e instanceof APIError && e.status === 409 &&
+        e.message.includes("Referensi permintaan sudah dipakai");
+      const knownRejection = e instanceof APIError &&
+        [400, 401, 403, 404, 409, 422].includes(e.status) &&
+        (!retrying || [400, 409, 422].includes(e.status)) &&
+        !referenceConflict && !e.message.includes("Akun berubah.") &&
+        !e.message.startsWith("API belum tersedia.");
+      if (knownRejection) {
+        setPending(null);
+        setError(e.message);
+      } else {
+        setPending(attempt);
+        setError(referenceConflict
+          ? "Referensi ini sudah digunakan. Hubungi toko untuk memastikan pesanan sebelum membuat pesanan lain."
+          : "Hasil pemesanan belum dapat dipastikan. Jangan buat pesanan baru; periksa hasil dengan permintaan yang sama.");
+      }
     } finally {
+      window.clearTimeout(timer);
+      sending.current = false;
       setBusy(false);
     }
   }
-  if (!items.length)
+  const displayItems = pending?.items || items;
+  const displaySubtotal = pending?.subtotal ?? subtotal;
+  const displayShipping = pending?.shipping ?? shipping;
+  const displayTotal = pending?.payload.expected_total ?? total;
+  const retryAllowed = !!pending && pending.storageKey === storageKey;
+  if (!items.length && !pending)
     return (
       <section className="store-shell checkout-page">
         <EmptyState title={direct ? "Produk belum tersedia." : "Keranjangmu masih kosong."} base={base}>
@@ -206,33 +288,42 @@ export function StoreCheckout({
           </div>
         </div>
       ) : (
+        <div inert={locked}>
         <CheckoutAccount
           onSignIn={onSignIn}
           platform={platform}
           onAddress={(a) =>
-            setContact({
+            { if (!locked) setContact({
               name: a.recipient_name,
               phone: a.contact_phone,
               email: buyer?.email || "",
               address: a.address,
-            })
+            }); }
           }
         />
+        </div>
       )}
-      {!enabled && (
+      {!enabled && !locked && (
         <p className="notice">
           Pemesanan belum dibuka. Hubungi toko untuk informasi.
         </p>
       )}
-      {(invalid || stockChanged) && (
+      {!locked && (invalid || stockChanged) && (
         <div className="live-error" role="alert">
           <p>{direct ? "Stok produk berubah. Pilih kembali jumlah yang tersedia." : "Stok atau ketersediaan produk berubah. Perbarui keranjang terlebih dahulu."}</p>
           <Link to={returnPath}>{direct ? "Tinjau produk" : "Tinjau keranjang"}</Link>
         </div>
       )}
-      {!s.pickup_enabled && !s.delivery_enabled && (
+      {!locked && !s.pickup_enabled && !s.delivery_enabled && (
         <p className="live-error" role="alert">Metode pengiriman belum tersedia. Hubungi toko untuk informasi.</p>
       )}
+      {!locked && stockError && (
+        <div className="sf-stock-notice" role="alert">
+          <p>Harga dan stok belum dapat diperbarui. Isianmu tetap ada.</p>
+          <button type="button" onClick={refresh}>Coba lagi</button>
+        </div>
+      )}
+      {!locked && stockLoading && <p className="sf-muted" role="status">Memeriksa harga dan stok terbaru…</p>}
       <form
         className="checkout-layout live-form"
         noValidate
@@ -254,7 +345,7 @@ export function StoreCheckout({
         }}
       >
         <div className="checkout-fields">
-          <fieldset id="checkout-contact" data-step="0">
+          <fieldset disabled={locked} id="checkout-contact" data-step="0">
             <legend>01 · Kontak pembeli</legend>
             <label>
               <span id="checkout-name-label">Nama lengkap</span>
@@ -344,7 +435,7 @@ export function StoreCheckout({
               </small>
             </label>
           </fieldset>
-          <fieldset id="checkout-shipping" data-step="1">
+          <fieldset disabled={locked} id="checkout-shipping" data-step="1">
             <legend>02 · Pengiriman</legend>
             <label>
               Metode menerima barang
@@ -397,7 +488,7 @@ export function StoreCheckout({
               </label>
             )}
           </fieldset>
-          <fieldset id="checkout-payment" data-step="2">
+          <fieldset disabled={locked} id="checkout-payment" data-step="2">
             <legend>03 · Pembayaran</legend>
             <p>
               {demo
@@ -406,26 +497,30 @@ export function StoreCheckout({
             </p>
           </fieldset>
           {error && (
-            <div className="live-error" role="alert">
+            <div className="sf-stock-notice" role="alert">
               <p>{error}</p>
-              <button type="button" onClick={refresh}>
+              {!pending && <button type="button" onClick={refresh}>
                 Tinjau harga dan stok terbaru
-              </button>
+              </button>}
+              {pending && !retryAllowed && <p>Masuk kembali dengan akun asal untuk memeriksa permintaan.</p>}
             </div>
           )}
-          <button
-            className="pdp-add"
-            disabled={busy || !canSubmit}
-          >
-            {busy
-              ? "Mengirim pesanan…"
-              : (demo ? "Buat contoh pesanan · " : "Buat pesanan · ") +
-                rupiah(total)}
-          </button>
+          {pending ? (
+            <button type="button" className="pdp-add" disabled={busy || !retryAllowed}
+              onClick={() => void send(pending)}>
+              {busy ? "Mengirim pesanan…" : "Periksa hasil pesanan"}
+            </button>
+          ) : (
+            <button className="pdp-add" disabled={busy || !canSubmit}>
+              {busy ? "Mengirim pesanan…" :
+                (demo ? "Buat contoh pesanan · " : "Buat pesanan · ") + rupiah(total)}
+            </button>
+          )}
+          {busy && <p role="status" className="sf-muted sf-checkout-wait">Jangan tutup halaman hingga hasil diterima.</p>}
         </div>
         <aside className="checkout-summary">
           <h2>Ringkasan pesanan</h2>
-          {items.map((i) => (
+          {displayItems.map((i) => (
             <div className="checkout-line" key={i.variant_id}>
               <span>
                 {i.product.name}
@@ -438,15 +533,15 @@ export function StoreCheckout({
           ))}
           <div className="checkout-line">
             <span>Subtotal</span>
-            <strong>{rupiah(subtotal)}</strong>
+            <strong>{rupiah(displaySubtotal)}</strong>
           </div>
           <div className="checkout-line">
             <span>Pengiriman</span>
-            <strong>{rupiah(shipping)}</strong>
+            <strong>{rupiah(displayShipping)}</strong>
           </div>
           <div className="checkout-final">
             <span>Total</span>
-            <strong>{rupiah(total)}</strong>
+            <strong>{rupiah(displayTotal)}</strong>
           </div>
         </aside>
       </form>

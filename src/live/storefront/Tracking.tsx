@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "./navigation";
 import { MediaImage } from "../../components/MediaImage";
 import {
@@ -21,6 +21,20 @@ export function StoreTracking({
   base: string;
 }) {
   const [rev, setRev] = useState(0);
+  const [copyStatus, setCopyStatus] = useState("");
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 15000);
+    return () => window.clearInterval(timer);
+  }, []);
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopyStatus("Tautan pelacakan disalin.");
+    } catch {
+      setCopyStatus("Salin tautan dari bilah alamat browser.");
+    }
+  }
   const { value, error, loading } = useData<{
     order: Order;
     items: Item[];
@@ -30,13 +44,16 @@ export function StoreTracking({
     >;
   }>(endpoint + "/track/" + raw, rev);
   const o = value?.order;
+  const paymentPending = !!o && ["unpaid", "pending"].includes(o.payment_status) &&
+    o.order_status === "pending";
+  const deadlinePassed = !!o && (!Number.isFinite(new Date(o.reservation_expires_at).getTime()) ||
+    new Date(o.reservation_expires_at).getTime() <= Math.max(now, Date.now()));
+  const paymentAvailable = paymentPending && !deadlinePassed && !error && !loading;
   return (
     <section className="store-shell complete-page">
       <h1>
-        {error
-          ? "Pesanan belum tersedia."
-          : !o
-            ? "Memuat pesanan…"
+        {!o
+          ? error ? "Pesanan belum tersedia." : "Memuat pesanan…"
             : o.order_status === "canceled"
               ? "Pesanan dibatalkan."
               : o.order_status === "expired" || o.payment_status === "expired"
@@ -49,11 +66,12 @@ export function StoreTracking({
                       ? "Pembayaran terverifikasi."
                       : "Pesanan diterima."}
       </h1>
-      {loading && <p aria-busy="true">Memuat pesanan…</p>}
+      {loading && <p role="status">{o ? "Memperbarui status pesanan…" : "Memuat pesanan…"}</p>}
       {error && (
-        <p className="live-error" role="alert">
-          {error}
-        </p>
+        <div className="sf-stock-notice" role="alert">
+          <p>{o ? "Status terbaru belum dapat dimuat. Informasi di bawah adalah hasil terakhir." : error}</p>
+          {o && <p>Perbarui status sebelum melakukan pembayaran.</p>}
+        </div>
       )}
       {o && (
         <>
@@ -125,8 +143,12 @@ export function StoreTracking({
               <strong>{rupiah(o.total_idr)}</strong>
             </div>
           </div>
-          {["unpaid", "pending"].includes(o.payment_status) &&
-            o.order_status === "pending" && (
+          {paymentPending && deadlinePassed && (
+            <p className="notice" role="alert">
+              Batas waktu pembayaran telah lewat. Jangan transfer sebelum mengonfirmasi status ke toko.
+            </p>
+          )}
+          {paymentAvailable && (
               <>
                 <h2>Selesaikan pembayaran.</h2>
                 <p className="pre-line">{value.payment.bank_details}</p>
@@ -149,18 +171,25 @@ export function StoreTracking({
           {o.shipment_reference && (
             <p>Referensi kirim: {o.shipment_reference}</p>
           )}
-          <p>
-            Simpan tautan halaman ini untuk melacak pesanan. Tautan berlaku 30
-            hari.
-          </p>
+          <div className="sf-tracking-save">
+            <div>
+              <strong>Simpan tautan pesanan</strong>
+              <p>Tautan pelacakan berlaku 30 hari. Jangan bagikan ke pihak lain karena dapat digunakan untuk melihat pesanan ini.</p>
+            </div>
+            <button type="button" className="store-outline-button" onClick={() => void copyLink()}>
+              Salin tautan
+            </button>
+            <span role="status" className="sf-muted">{copyStatus}</span>
+          </div>
         </>
       )}
       <div className="live-actions">
         <button
           className="button button-dark"
-          onClick={() => setRev((r) => r + 1)}
+          disabled={loading}
+          onClick={() => { setNow(Date.now()); setRev((r) => r + 1); }}
         >
-          Perbarui status
+          {loading ? "Memperbarui…" : "Perbarui status"}
         </button>
         <Link to={base + "/"}>Kembali ke toko ↗</Link>
       </div>

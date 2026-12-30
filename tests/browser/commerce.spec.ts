@@ -170,6 +170,7 @@ test("merchant → product → guest checkout → manual verification → comple
     page.getByRole("button", { name: "Siap diambil" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Siap diambil" }).click();
+  page.once("dialog", d => d.accept());
   await page.getByRole("button", { name: "Sudah diambil" }).click();
   await buyer.goto(track);
   await expect(

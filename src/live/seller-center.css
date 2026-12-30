@@ -133,3 +133,36 @@
 .seller-image-field .seller-picker-copy strong,.seller-image-field .seller-picker-copy small{color:inherit;overflow-wrap:anywhere}
 .seller-image-compact .seller-file-picker{min-height:54px;padding:8px}
 .seller-product-editor .seller-gallery-actions{grid-template-columns:1fr}
+
+/* Keep product submission reachable without covering the workspace navigation. */
+.sc-product-fields {
+  display:grid; gap:inherit; border:0; padding:0; margin:0; min-width:0;
+}
+.seller-product-editor .sc-product-save-bar {
+  position:sticky; bottom:0; z-index:20; background:#fff;
+  border:1px solid var(--seller-edge); border-radius:12px;
+  padding:12px 16px; box-shadow:0 -3px 17px #22352a0c;
+}
+.seller-product-editor .sc-product-save-bar .seller-editor-footer {padding:0;}
+.sc-product-save-bar .live-error {margin:0 0 9px;overflow-wrap:anywhere;}
+.sc-retry {display:inline-flex;align-items:center;min-height:36px;margin-left:12px;border:1px solid currentColor;border-radius:7px;background:transparent;color:inherit;font:inherit;font-weight:700;padding:5px 12px;}
+.sc-reset-filters {margin:0 0 12px;}
+.sc-stock-edit {display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:650;margin-top:6px;color:#a50b3c;}
+.sc-order-detail-heading {align-items:center;}
+.sc-order-status-tags {display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;}
+.sc-order-status-tags span {font-size:12px;background:#f1f4f1;color:#435549;border:1px solid #e4eae4;border-radius:6px;padding:4px 8px;}
+.sc-order-contact {display:grid;gap:6px;overflow-wrap:anywhere;font-size:13px;line-height:1.45;margin:12px 0 24px;}
+.sc-order-contact span {color:var(--seller-secondary);}
+.sc-shipment-reference {display:grid;gap:6px;font-size:13px;font-weight:650;margin-top:12px;}
+.sc-shipment-reference input {width:100%;min-width:0;min-height:44px;border-radius:8px;border:1px solid #d8dfd9;padding:9px 11px;font:inherit;font-weight:400;}
+.sc-order-success {color:#235332;background:#eef7ee;padding:10px 14px;border-radius:8px;font-size:13px;}
+.sc-order-final {font-size:13px;color:var(--seller-secondary);}
+@media(max-width:900px){
+  .seller-product-editor .sc-product-save-bar{bottom:calc(65px + env(safe-area-inset-bottom));}
+  .sc-order-detail-heading{gap:10px;flex-wrap:wrap;}
+}
+@media(max-width:680px){
+  .seller-product-editor .sc-product-save-bar{padding:8px 10px;}
+  .sc-order-detail-heading .button{width:auto;min-height:40px;font-size:12px;}
+  .seller-product-editor .sc-product-save-bar .seller-editor-footer .button,.seller-product-editor .sc-product-save-bar .seller-editor-cancel{padding:10px 14px;}
+}

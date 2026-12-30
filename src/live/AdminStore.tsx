@@ -18,6 +18,16 @@ import {
   type Settings,
 } from "./api";
 
+type PendingChange =
+  | {
+      kind: "subscription";
+      planPriceId: string;
+      planName: string;
+      duration: number;
+      reason: string;
+    }
+  | { kind: "status"; status: "draft" | "suspended"; reason: string };
+
 type Subscription = {
   id: string;
   name: string;
@@ -129,7 +139,8 @@ export function AdminStore({
 }) {
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
-    [message, setMessage] = useState("");
+    [message, setMessage] = useState(""),
+    [pending, setPending] = useState<PendingChange | null>(null);
   const [deletion, setDeletion] = useState<{
       step: 1 | 2 | 3;
       token?: string;
@@ -159,20 +170,86 @@ export function AdminStore({
       await api(`/api/admin/stores/${sid}/${endpoint}`, method, payload);
       refresh();
       setMessage("Perubahan tersimpan.");
+      setPending(null);
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
     }
   }
-  async function assign(e: FormEvent<HTMLFormElement>) {
+  function assign(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (busy || data.loading || Boolean(data.error) || !canAssign) return;
     const f = new FormData(e.currentTarget);
-    await mutate("subscription", {
-      plan_price_id: f.get("price"),
-      duration_days: Number(f.get("days")),
-      reason: f.get("reason"),
+    const priceId = String(f.get("price") || "");
+    const duration = Number(f.get("days"));
+    const reason = String(f.get("reason") || "").trim();
+    const plan = plans.find(
+      (p) => p.status === "active" && p.prices.some((pr) => pr.id === priceId),
+    );
+    const price = plan?.prices.find((pr) => pr.id === priceId);
+    setMessage("");
+    if (
+      !plan ||
+      !price ||
+      !Number.isInteger(duration) ||
+      duration < 1 ||
+      duration > 3660 ||
+      reason.length < 5
+    ) {
+      setError("Periksa paket, masa akses, dan alasan (minimal 5 karakter).");
+      return;
+    }
+    setError("");
+    setPending({
+      kind: "subscription",
+      planPriceId: priceId,
+      planName: `${plan.name} · ${rupiah(price.amount_idr)} / ${label(price.billing_interval)}`,
+      duration,
+      reason,
     });
+  }
+  function changeStatus(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!data.value || busy || data.loading || data.error) return;
+    const reason = String(
+      new FormData(e.currentTarget).get("reason") || "",
+    ).trim();
+    setMessage("");
+    if (reason.length < 5) {
+      setError("Isi alasan perubahan status minimal 5 karakter.");
+      return;
+    }
+    setError("");
+    setPending({
+      kind: "status",
+      status: data.value.store.status === "suspended" ? "draft" : "suspended",
+      reason,
+    });
+  }
+  async function confirmChange() {
+    if (!pending || busy || data.loading || data.error) return;
+    if (pending.kind === "subscription") {
+      if (
+        plansLoading ||
+        !activePrices.some((pr) => pr.id === pending.planPriceId)
+      ) {
+        setError(
+          "Paket tidak lagi tersedia. Tutup dialog dan pilih paket aktif.",
+        );
+        return;
+      }
+      await mutate("subscription", {
+        plan_price_id: pending.planPriceId,
+        duration_days: pending.duration,
+        reason: pending.reason,
+      });
+    } else {
+      await mutate("status", {
+        status: pending.status,
+        reason: pending.reason,
+      });
+    }
   }
   async function confirmDelete(e: FormEvent) {
     e.preventDefault();
@@ -294,7 +371,7 @@ export function AdminStore({
           </p>
         )}
       </section>
-      {(error || data.error) && !deletion && (
+      {(error || data.error) && !deletion && !pending && (
         <p className="live-error" role="alert">
           {error || data.error}
         </p>
@@ -303,6 +380,11 @@ export function AdminStore({
         <p className="admin-success" role="status">
           {message}
         </p>
+      )}
+      {data.value && data.error && (
+        <button className="button" onClick={refresh}>
+          Muat ulang detail toko
+        </button>
       )}
       <section className="admin-panel admin-store-summary">
         <h3>Paket & program internal</h3>
@@ -352,8 +434,9 @@ export function AdminStore({
             />
           </label>
           <p className="admin-record-note">
-            Setelah diganti, fitur dan batas paket baru langsung berlaku. Data
-            dan pemakaian bulan berjalan tetap tercatat.
+            Setelah diganti, fitur dan batas paket baru langsung berlaku.
+            Tagihan yang belum lunas dibatalkan. Data dan pemakaian bulan
+            berjalan tetap tercatat.
           </p>
           <button
             className="button button-dark"
@@ -376,17 +459,7 @@ export function AdminStore({
           seller. Mengaktifkan kembali mengembalikan toko ke Draft untuk
           diperiksa sebelum terbit.
         </p>
-        <form
-          className="live-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const f = new FormData(e.currentTarget);
-            void mutate("status", {
-              status: store.status === "suspended" ? "draft" : "suspended",
-              reason: f.get("reason"),
-            });
-          }}
-        >
+        <form className="live-form" onSubmit={changeStatus}>
           <label>
             Alasan perubahan status
             <textarea name="reason" required minLength={5} maxLength={1000} />
@@ -447,6 +520,87 @@ export function AdminStore({
           Hapus toko
         </button>
       </section>
+      {pending && (
+        <AdminModal
+          title={
+            pending.kind === "subscription"
+              ? "Konfirmasi penggantian paket"
+              : pending.status === "suspended"
+                ? "Konfirmasi penonaktifan toko"
+                : "Konfirmasi pengaktifan toko"
+          }
+          busy={busy}
+          close={() => {
+            setPending(null);
+            setError("");
+          }}
+        >
+          <div className="admin-action-target">
+            <strong>{store.name}</strong>
+            <span>{store.slug}</span>
+            {pending.kind === "subscription" ? (
+              <>
+                <span>
+                  Paket saat ini:{" "}
+                  {current?.name ||
+                    (store.pilot_until ? "Pilot" : "Belum aktif")}
+                </span>
+                <strong>{pending.planName}</strong>
+                <span>Masa akses: {pending.duration} hari</span>
+              </>
+            ) : (
+              <span>
+                {label(store.status)} → {label(pending.status)}
+              </span>
+            )}
+            <span>Alasan: {pending.reason}</span>
+          </div>
+          <p>
+            {pending.kind === "subscription"
+              ? "Paket atau akses lama diganti, tagihan belum lunas dibatalkan, dan tidak ada tagihan baru yang diterbitkan otomatis."
+              : pending.status === "suspended"
+                ? "Etalase ditutup dan seller tidak bisa mengubah isi toko sampai akses dikembalikan."
+                : "Toko kembali ke Draft; seller perlu menerbitkannya kembali setelah diperiksa."}
+          </p>
+          {(error || data.error) && (
+            <p role="alert" className="live-error">
+              {error || data.error}
+            </p>
+          )}
+          <div className="admin-dialog-actions">
+            <button
+              type="button"
+              className="admin-dialog-cancel"
+              disabled={busy}
+              onClick={() => {
+                setPending(null);
+                setError("");
+              }}
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              className="admin-dialog-submit"
+              disabled={
+                busy ||
+                data.loading ||
+                Boolean(data.error) ||
+                (pending.kind === "subscription" && plansLoading)
+              }
+              onClick={() => void confirmChange()}
+            >
+              {busy
+                ? "Memproses…"
+                : pending.kind === "subscription"
+                  ? "Ya, ganti paket"
+                  : pending.status === "suspended"
+                    ? "Ya, nonaktifkan"
+                    : "Ya, aktifkan"}
+            </button>
+          </div>
+        </AdminModal>
+      )}
       {deletion && (
         <AdminModal
           title={`Konfirmasi ${deletion.step} dari 3`}

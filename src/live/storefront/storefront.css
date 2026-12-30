@@ -2019,3 +2019,135 @@
     margin-top: 18px;
   }
 }
+
+/* Non-destructive retry states for slow or interrupted storefront requests. */
+.live-store .sf-retry-state {
+  text-align: center;
+  max-width: 540px;
+  margin: 2rem auto;
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+}
+.live-store .sf-retry-state h1 { margin: 0; font-size: clamp(21px, 4vw, 30px); }
+.live-store .sf-retry-state p { color: var(--sf-muted); margin: 0; }
+.live-store .sf-stock-notice {
+  margin-block: 16px;
+  padding: 14px 16px;
+  text-align: left;
+  border: 1px solid #ead5b8;
+  border-radius: 8px;
+  background: #fff8ec;
+  color: #7e4e12;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.live-store .sf-stock-notice p { margin: 0; line-height: 1.6; }
+.live-store .sf-stock-notice button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  padding: 0;
+  text-align: left;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.live-store .sf-checkout-wait { margin-top: 12px; }
+.live-store .sf-tracking-save {
+  max-width: 560px;
+  margin: 28px auto;
+  padding: 20px;
+  border: 1px solid var(--sf-line);
+  border-radius: 8px;
+  text-align: left;
+  background: #fff;
+  display: grid;
+  gap: 12px;
+}
+.live-store .sf-tracking-save p { color: var(--sf-muted); font-size: 13px; margin: 6px 0 0; }
+.live-store .sf-tracking-save button { min-height: 44px; justify-self: start; }
+.live-store .sf-tracking-save [role="status"]:empty { display: none; }
+
+/* Checkout and tracking: compact, clearly grouped transaction information. */
+.live-store .checkout-summary .checkout-line > span {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.live-store .checkout-summary .checkout-line > span > small {
+  color: var(--sf-muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.live-store .checkout-summary .checkout-line > strong,
+.live-store .checkout-final > strong {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.live-store .checkout-fields fieldset {
+  margin: 0 0 18px;
+  padding: 16px 0 8px;
+  border-top: 1px solid var(--sf-line);
+}
+.live-store .checkout-fields label {
+  margin: 12px 0 18px;
+  gap: 6px;
+}
+.live-store .checkout-fields :is(input:not([type=radio]), select, textarea) {
+  border: 1px solid var(--sf-line);
+  border-radius: 8px;
+  padding: 12px;
+  min-height: 44px;
+  background: white;
+  font-size: 16px;
+  font-weight: 400;
+  color: var(--sf-ink);
+}
+.live-store .checkout-fields [aria-invalid="true"] { border-color: #b75030; }
+.live-store .checkout-fields :is(input, select, textarea):disabled {
+  background: #f8f8f5;
+  color: var(--sf-muted);
+}
+.live-store .checkout-fields small {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+.live-store .checkout-layout > * { min-width: 0; }
+.live-store .sf-order-timeline { width: min(100%, 420px); }
+@media (max-width: 767px) {
+  .live-store .checkout-page { padding-block: 24px 56px; }
+  .live-store .checkout-page .sf-checkout-progress { margin-block: 16px; }
+  .live-store .checkout-page .checkout-account { margin-bottom: 0; }
+  .live-store .checkout-page .checkout-layout { margin-top: 24px; gap: 24px; }
+  .live-store .checkout-summary h2 { margin-bottom: 18px; }
+  .live-store .complete-page { padding: 30px 0 60px; }
+  .live-store .complete-page h1 { font-size: clamp(27px, 7.7vw, 36px); letter-spacing: -.055em; }
+  .live-store .sf-order-timeline { margin-block: 26px 12px; }
+  .live-store .sf-order-timeline li { min-height: 64px; gap: 12px; }
+  .live-store .complete-slip { margin-block: 20px; }
+}
+
+/* Checkout: keep help accessible without covering the total or submit button. */
+.live-store.sf-store.sf-checkout-active:not(.sf-has-buybar):not(.sf-has-cartbar) .store-chat {
+  position: relative;
+  inset: auto;
+  display: flex;
+  justify-content: flex-end;
+  width: min(100% - 32px, 1120px);
+  margin: 0 auto 24px;
+}
+.live-store.sf-checkout-active .sf-chat-launcher {
+  width: auto;
+  height: auto;
+  padding: 0 18px;
+}
+.live-store.sf-checkout-active .sf-chat-launcher > span:not(.icon) {
+  display: inline;
+}

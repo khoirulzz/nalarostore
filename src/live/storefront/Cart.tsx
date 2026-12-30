@@ -17,6 +17,9 @@ export function StoreCart({
   update,
   remove,
   removeMissing,
+  stockLoading = false,
+  stockError = "",
+  refresh,
 }: {
   items: CheckoutItem[];
   missing: boolean;
@@ -24,9 +27,13 @@ export function StoreCart({
   update: (id: string, q: number) => void;
   remove: (id: string) => void;
   removeMissing: () => void;
+  stockLoading?: boolean;
+  stockError?: string;
+  refresh?: () => void;
 }) {
   const stockChanged = items.some((i) => i.quantity > available(i.variant));
-  const canCheckout = !missing && !stockChanged;
+  const canCheckout = !missing && !stockChanged && !stockLoading && !stockError;
+  const blockedLabel = stockLoading ? "Memeriksa stok…" : stockError ? "Stok belum terverifikasi" : "Perbarui keranjang";
   const count = items.reduce((n, i) => n + i.quantity, 0),
     subtotal = items.reduce((n, i) => n + i.price * i.quantity, 0);
   return (
@@ -38,7 +45,14 @@ export function StoreCart({
         <h1>Keranjang</h1>
         <p>{count} item</p>
       </div>
-      {missing && (
+      {stockError && (
+        <div className="sf-stock-notice" role="alert">
+          <p>Stok belum dapat diperbarui. Produkmu tetap tersimpan.</p>
+          <button type="button" onClick={refresh}>Coba lagi</button>
+        </div>
+      )}
+      {stockLoading && <p className="sf-muted" role="status">Memeriksa ketersediaan produk…</p>}
+      {missing && !stockLoading && !stockError && (
         <div className="live-error" role="alert">
           <p>Sebagian produk tidak lagi tersedia.</p>
           <button type="button" onClick={removeMissing}>
@@ -113,7 +127,7 @@ export function StoreCart({
                 <b>{rupiah(subtotal)}</b>
               </div>
               <p>Ongkos kirim ditampilkan sebelum pesanan dibuat.</p>
-              <CheckoutAction base={base} allowed={canCheckout} />
+              <CheckoutAction base={base} allowed={canCheckout} blockedLabel={blockedLabel} />
               <Link className="sf-cart-continue" to={base + "/catalog"}>
                 Lanjut belanja
               </Link>
@@ -124,7 +138,7 @@ export function StoreCart({
               <span>Subtotal</span>
               <strong>{rupiah(subtotal)}</strong>
             </div>
-            <CheckoutAction base={base} allowed={canCheckout} />
+            <CheckoutAction base={base} allowed={canCheckout} blockedLabel={blockedLabel} />
           </div>
         </>
       ) : (
@@ -136,14 +150,14 @@ export function StoreCart({
   );
 }
 
-function CheckoutAction({ base, allowed }: { base: string; allowed: boolean }) {
+function CheckoutAction({ base, allowed, blockedLabel }: { base: string; allowed: boolean; blockedLabel: string }) {
   return allowed ? (
     <Link className="pdp-add" to={base + "/checkout"}>
       Lanjut ke checkout <Icon name="arrow-right" size={17} />
     </Link>
   ) : (
     <button type="button" className="pdp-add" disabled title="Perbarui stok atau hapus produk yang tidak tersedia.">
-      Perbarui keranjang
+      {blockedLabel}
     </button>
   );
 }

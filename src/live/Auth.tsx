@@ -1,7 +1,14 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   applyActionCode,
+  checkActionCode,
   confirmPasswordReset,
   createUserWithEmailAndPassword,
   EmailAuthProvider,
@@ -70,6 +77,7 @@ export function PasswordField({
   title?: string;
   current?: boolean;
 }) {
+  const rulesId = useId();
   const [show, setShow] = useState(false),
     [policy, setPolicy] = useState<PasswordValidationStatus>();
   useEffect(() => {
@@ -107,7 +115,7 @@ export function PasswordField({
             autoComplete={current ? "current-password" : "new-password"}
             value={value}
             onChange={(e) => change(e.target.value)}
-            aria-describedby={current ? undefined : "password-rules"}
+            aria-describedby={current ? undefined : rulesId}
           />
           <button
             type="button"
@@ -122,7 +130,7 @@ export function PasswordField({
         </span>
       </label>
       {!current && (
-        <ul id="password-rules" className="password-rules">
+        <ul id={rulesId} className="password-rules">
           {passwordRules(value, policy).map((r) => (
             <li key={r.text} className={value && r.valid ? "met" : ""}>
               {value && r.valid ? "Terpenuhi: " : ""}
@@ -134,6 +142,45 @@ export function PasswordField({
     </div>
   );
 }
+// Never navigate to an arbitrary continueUrl supplied by an email or the URL.
+function buyerAction(search: URLSearchParams) {
+  if (search.get("buyer") === "1") return true;
+  const continuation = search.get("continueUrl");
+  if (!continuation) return false;
+  try {
+    const url = new URL(continuation);
+    return (
+      url.origin === window.location.origin &&
+      (url.pathname === "/buyer/login" ||
+        (url.pathname === "/verify" && url.searchParams.get("buyer") === "1"))
+    );
+  } catch {
+    return false;
+  }
+}
+const loginPath = (buyer: boolean) => (buyer ? "/buyer/login" : "/login");
+const verifyPath = (buyer: boolean) => (buyer ? "/verify?buyer=1" : "/verify");
+const resetPath = (buyer: boolean) =>
+  buyer ? "/forgot-password?buyer=1" : "/forgot-password";
+const actionSettings = (path: string) => ({
+  url: window.location.origin + path,
+});
+const resetSent =
+  "Jika email terdaftar, tautan pemulihan akan dikirim. Periksa kotak masuk dan spam.";
+async function requestReset(email: string, buyer: boolean) {
+  await authReady;
+  try {
+    await sendPasswordResetEmail(
+      requireFirebase(),
+      email,
+      actionSettings(loginPath(buyer)),
+    );
+  } catch (e) {
+    // Same response for a missing account, including projects without enumeration protection.
+    if ((e as { code?: string }).code !== "auth/user-not-found") throw e;
+  }
+}
+
 async function dashboardRoute(): Promise<string> {
   // The Worker, not a client-side email comparison, owns platform privileges.
   const { user } = await api<{ user: User | null }>("/api/auth/me");
@@ -199,9 +246,9 @@ export function Auth({
           await sendEmailVerification(user, {
             url: window.location.origin + "/verify" + (buyer ? "?buyer=1" : ""),
           });
-        } catch (mailError) {
-          navigate(buyer ? "/verify?buyer=1" : "/verify");
-          throw mailError;
+        } catch {
+          navigate(verifyPath(buyer) + (buyer ? "&" : "?") + "send=failed");
+          return;
         }
         navigate(buyer ? "/verify?buyer=1" : "/verify");
       } else {
@@ -263,7 +310,7 @@ export function Auth({
         {busy ? "Memproses..." : register ? "Buat akun" : "Masuk"}
         {!buyer && !busy && <Icon name="arrow-right" size={17} />}
       </button>
-      {!register && <Link to="/forgot-password">Lupa kata sandi?</Link>}
+      {!register && <Link to={resetPath(buyer)}>Lupa kata sandi?</Link>}
       <p>
         {register ? "Sudah punya akun?" : "Belum punya akun?"}{" "}
         <Link
@@ -338,10 +385,8 @@ export function AuthDrawer({ close }: { close: () => void }) {
     ).trim();
     try {
       if (mode === "reset") {
-        await sendPasswordResetEmail(requireFirebase(), email);
-        setMessage(
-          "Jika email terdaftar, tautan pemulihan akan dikirim. Periksa kotak masuk dan spam.",
-        );
+        await requestReset(email, true);
+        setMessage(resetSent);
       } else {
         const account = await passwordAccount(
           email,
@@ -531,28 +576,25 @@ export function AuthDrawer({ close }: { close: () => void }) {
 }
 
 export function ForgotPassword() {
+  const [search] = useSearchParams();
+  const buyer = buyerAction(search);
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState(""),
     [error, setError] = useState("");
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError("");
+    setMessage("");
     try {
-      await sendPasswordResetEmail(
-        requireFirebase(),
+      await requestReset(
         String(new FormData(e.currentTarget).get("email") || "").trim(),
-        { url: window.location.origin + "/login" },
+        buyer,
       );
-      setMessage(
-        "Jika email terdaftar, tautan pemulihan akan dikirim. Periksa inbox dan spam.",
-      );
+      setMessage(resetSent);
     } catch (e) {
-      if ((e as { code?: string }).code === "auth/user-not-found")
-        setMessage(
-          "Jika email terdaftar, tautan pemulihan akan dikirim. Periksa inbox dan spam.",
-        );
-      else setError(authError(e));
+      setError(authError(e));
     } finally {
       setBusy(false);
     }
@@ -560,7 +602,11 @@ export function ForgotPassword() {
   return (
     <Frame
       title="Pulihkan akses akunmu."
-      description="Gunakan email yang terhubung ke akun merchant."
+      description={
+        buyer
+          ? "Gunakan email akun pembelimu."
+          : "Gunakan email yang terhubung ke akun penjual."
+      }
     >
       <form className="live-form" onSubmit={submit}>
         <h2>Lupa kata sandi</h2>
@@ -577,68 +623,107 @@ export function ForgotPassword() {
         <button className="button button-dark" disabled={busy}>
           {busy ? "Mengirim..." : "Kirim tautan pemulihan"}
         </button>
-        <Link to="/login">Kembali ke login</Link>
+        <Link to={loginPath(buyer)}>Kembali ke login</Link>
       </form>
     </Frame>
   );
 }
 export function Verify({ buyer = false }: { buyer?: boolean } = {}) {
-  const [search] = useSearchParams(),
-    [message, setMessage] = useState(""),
+  const [search] = useSearchParams();
+  const buyerReturn = buyer || buyerAction(search);
+  const code = search.get("oobCode");
+  const [message, setMessage] = useState(
+      search.get("send") === "failed"
+        ? "Akun sudah dibuat, tetapi email verifikasi belum berhasil dikirim. Coba kirim ulang."
+        : "",
+    ),
     [busy, setBusy] = useState(false),
     [verified, setVerified] = useState(false),
-    [destination, setDestination] = useState("/app");
+    [destination, setDestination] = useState(loginPath(buyerReturn)),
+    [accountEmail, setAccountEmail] = useState("");
+  useEffect(() => {
+    let active = true;
+    void authReady
+      .then(() => {
+        if (active) setAccountEmail(auth?.currentUser?.email || "");
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
   async function verify() {
+    if (busy) return;
     setBusy(true);
     setMessage("");
+    let confirmed = false;
     try {
       await authReady;
-      const a = requireFirebase(),
-        code = search.get("oobCode");
-      if (code) await applyActionCode(a, code);
-      if (a.currentUser) {
+      const a = requireFirebase();
+      let actionEmail = "";
+      if (code) {
+        // Code may be opened on another device or alongside a different account.
+        const details = await checkActionCode(a, code);
+        actionEmail = details.data.email || "";
+        await applyActionCode(a, code);
+        confirmed = true;
+        setAccountEmail(actionEmail);
+      }
+      if (
+        a.currentUser &&
+        (!code ||
+          actionEmail.toLowerCase() === a.currentUser.email?.toLowerCase())
+      ) {
         await reload(a.currentUser);
         await a.currentUser.getIdToken(true);
-      }
-      if (a.currentUser?.emailVerified) {
-        const route = await dashboardRoute();
-        const continueURL = search.get("continueUrl");
-        let buyerReturn = buyer || search.get("buyer") === "1";
-        if (continueURL) {
-          try {
-            const url = new URL(continueURL);
-            buyerReturn ||=
-              url.origin === window.location.origin &&
-              url.pathname === "/verify" &&
-              url.searchParams.get("buyer") === "1";
-          } catch {
-            /* Ignore an invalid continuation. */
-          }
+        if (a.currentUser.emailVerified) {
+          confirmed = true;
+          setAccountEmail(a.currentUser.email || "");
+          const route = await dashboardRoute();
+          setDestination(
+            route === "/verify"
+              ? loginPath(buyerReturn)
+              : buyerReturn
+                ? "/account"
+                : route,
+          );
         }
-        setDestination(buyerReturn ? "/account" : route);
+      }
+      if (confirmed) {
         setVerified(true);
         setMessage("Email berhasil diverifikasi. Akunmu siap digunakan.");
-      } else
+      } else if (!a.currentUser) {
+        setMessage("Masuk ke akunmu untuk memeriksa status verifikasi.");
+      } else {
         setMessage(
-          "Email belum terverifikasi. Buka tautan pada inbox atau folder spam, lalu periksa kembali.",
+          "Email belum terverifikasi. Buka tautan di kotak masuk atau spam, lalu periksa kembali.",
         );
+      }
     } catch (e) {
-      setMessage(authError(e));
+      if (confirmed) {
+        setVerified(true);
+        setDestination(loginPath(buyerReturn));
+        setMessage(
+          "Email sudah terverifikasi. Masuk kembali untuk melanjutkan.",
+        );
+      } else {
+        setMessage(authError(e));
+      }
     } finally {
       setBusy(false);
     }
   }
   async function resend() {
+    if (busy) return;
     setBusy(true);
+    setMessage("");
     try {
       await authReady;
       const u = requireFirebase().currentUser;
       if (!u)
         throw Error("Masuk terlebih dahulu untuk mengirim ulang verifikasi.");
-      await sendEmailVerification(u, {
-        url: window.location.origin + "/verify",
-      });
-      setMessage("Tautan verifikasi dikirim. Periksa inbox dan spam.");
+      await sendEmailVerification(u, actionSettings(verifyPath(buyerReturn)));
+      setMessage("Tautan verifikasi dikirim. Periksa kotak masuk dan spam.");
     } catch (e) {
       setMessage(authError(e));
     } finally {
@@ -651,8 +736,10 @@ export function Verify({ buyer = false }: { buyer?: boolean } = {}) {
       title={verified ? "Email terverifikasi." : "Verifikasi alamat email."}
       description={
         verified
-          ? "Akunmu siap digunakan. Kamu bisa melanjutkan dari dashboard."
-          : "Satu langkah lagi agar akunmu bisa mengelola toko dengan aman."
+          ? "Akunmu siap digunakan."
+          : buyerReturn
+            ? "Konfirmasi alamat email akun belanjamu."
+            : "Konfirmasi alamat email akun penjualmu."
       }
     >
       <section className="verify-card" aria-label="Status verifikasi email">
@@ -668,7 +755,7 @@ export function Verify({ buyer = false }: { buyer?: boolean } = {}) {
         </p>
         <div className="verify-email">
           <span>Email akun</span>
-          <strong>{auth?.currentUser?.email || "Belum masuk"}</strong>
+          <strong>{accountEmail || "Belum masuk"}</strong>
         </div>
         {message && (
           <p
@@ -698,7 +785,7 @@ export function Verify({ buyer = false }: { buyer?: boolean } = {}) {
             >
               Kirim ulang tautan
             </button>
-            <Link to="/login">Masuk dengan akun lain</Link>
+            <Link to={loginPath(buyerReturn)}>Masuk ke akun</Link>
           </div>
         ) : (
           <Link className="button button-dark verify-primary" to={destination}>
@@ -706,7 +793,9 @@ export function Verify({ buyer = false }: { buyer?: boolean } = {}) {
               ? "Buka dashboard admin"
               : destination === "/account"
                 ? "Buka akun pembeli"
-                : "Buka workspace"}{" "}
+                : destination === "/app"
+                  ? "Buka workspace"
+                  : "Masuk ke akun"}{" "}
             ↗
           </Link>
         )}
@@ -720,27 +809,43 @@ export function AuthAction() {
     [email, setEmail] = useState(""),
     [error, setError] = useState(""),
     [message, setMessage] = useState(""),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false),
+    [checking, setChecking] = useState(true),
+    [retry, setRetry] = useState(0);
   const code = search.get("oobCode") || "",
-    mode = search.get("mode");
+    mode = search.get("mode"),
+    buyer = buyerAction(search);
   useEffect(() => {
     if (mode !== "resetPassword") return;
-    if (!auth) {
-      setError("Konfigurasi Firebase belum tersedia.");
+    setChecking(true);
+    setEmail("");
+    setError("");
+    if (!auth || !code) {
+      setError(
+        !code
+          ? "Tautan pemulihan tidak lengkap. Minta tautan baru."
+          : "Layanan akun belum tersedia.",
+      );
+      setChecking(false);
       return;
     }
     let active = true;
-    void verifyPasswordResetCode(auth, code)
+    const a = auth;
+    void authReady
+      .then(() => verifyPasswordResetCode(a, code))
       .then((s) => {
         if (active) setEmail(s);
       })
       .catch((e) => {
         if (active) setError(authError(e));
+      })
+      .finally(() => {
+        if (active) setChecking(false);
       });
     return () => {
       active = false;
     };
-  }, [code, mode]);
+  }, [code, mode, retry]);
   async function reset(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -763,7 +868,7 @@ export function AuthAction() {
         title="Tautan akun tidak tersedia."
         description="Minta tautan verifikasi atau pemulihan baru."
       >
-        <Link to="/login">Kembali ke login</Link>
+        <Link to={loginPath(buyer)}>Kembali ke login</Link>
       </Frame>
     );
   return (
@@ -773,20 +878,35 @@ export function AuthAction() {
     >
       <form className="live-form" onSubmit={reset}>
         <h2>Reset kata sandi</h2>
-        <p>{email}</p>
-        {!message && <PasswordField value={password} change={setPassword} />}
+        {checking && <p role="status">Memeriksa tautan pemulihan…</p>}
+        {email && <p>{email}</p>}
+        {!!email && !message && (
+          <PasswordField value={password} change={setPassword} />
+        )}
         <p
           role={error ? "alert" : "status"}
           className={error ? "live-error" : ""}
         >
           {error || message}
         </p>
-        {!message && (
-          <button className="button button-dark" disabled={busy || !email}>
+        {!!email && !message && (
+          <button className="button button-dark" disabled={busy || checking}>
             {busy ? "Menyimpan..." : "Simpan kata sandi baru"}
           </button>
         )}
-        <Link to="/login">Masuk ke akun</Link>
+        {!checking && !email && (
+          <>
+            <button
+              type="button"
+              className="button button-dark"
+              onClick={() => setRetry((v) => v + 1)}
+            >
+              Periksa lagi
+            </button>
+            <Link to={resetPath(buyer)}>Minta tautan baru</Link>
+          </>
+        )}
+        <Link to={loginPath(buyer)}>Masuk ke akun</Link>
       </form>
     </Frame>
   );
