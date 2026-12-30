@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "./navigation";
 import { MediaImage } from "../../components/MediaImage";
 import { Icon } from "../../components/Icon";
 import {
@@ -217,6 +217,7 @@ export function StoreProduct({
   );
   const canAdd =
     !!v && room >= quantity && Number.isInteger(quantity) && quantity > 0;
+  const canBuy = !!v?.id && available(v) >= quantity && Number.isInteger(quantity) && quantity > 0;
   function selectPhoto(index: number) {
     setPhoto(index);
     gallery.current?.scrollTo({
@@ -227,8 +228,10 @@ export function StoreProduct({
     });
   }
   function buy() {
-    if (v && canAdd && actions.add(v, quantity))
-      navigate(actions.base + "/checkout");
+    if (v?.id && canBuy) {
+      const query = new URLSearchParams({ buy: v.id, qty: String(quantity) });
+      navigate(actions.base + "/checkout?" + query);
+    }
   }
   async function share() {
     setShareStatus("");
@@ -378,7 +381,7 @@ export function StoreProduct({
               disabled={!canAdd} onClick={() => v && actions.add(v, quantity)}>
               <Icon name="cart" size={22} />
             </button>
-            <button type="button" className="sf-order-now" disabled={!canAdd} onClick={buy}>
+            <button type="button" className="sf-order-now" disabled={!canBuy} onClick={buy}>
               Pesan sekarang
             </button>
           </div>

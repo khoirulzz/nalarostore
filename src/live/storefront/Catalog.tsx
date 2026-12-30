@@ -1,6 +1,7 @@
 import { CategoryArt } from "./CategoryArt";
 import { useState, type FormEvent } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useLocation } from "react-router-dom";
+import { Link, useNavigate } from "./navigation";
 import { Icon } from "../../components/Icon";
 import { type Product } from "../api";
 import { filterCatalog } from "./model";
@@ -177,6 +178,11 @@ export function StoreCatalog({
     setFiltersOpen(false);
   }
   const reset = () => apply(new URLSearchParams());
+  function resetFilters() {
+    const next = new URLSearchParams(params);
+    for (const key of ["sort", "min", "max", "stock"]) next.delete(key);
+    apply(next);
+  }
   function search(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const next = new URLSearchParams(params),
@@ -222,6 +228,7 @@ export function StoreCatalog({
         <button
           type="button"
           className="sf-filter-trigger store-outline-button"
+          aria-haspopup="dialog"
           onClick={() => setFiltersOpen(true)}
         >
           <Icon name="sliders" size={18} /> Filter
@@ -236,7 +243,7 @@ export function StoreCatalog({
             key={location.search}
             initial={location.search}
             apply={apply}
-            reset={reset}
+            reset={resetFilters}
           />
         </aside>
         <div>
@@ -265,7 +272,7 @@ export function StoreCatalog({
                   ? "Ketuk ikon hati pada produk yang ingin kamu lihat lagi."
                   : "Coba kata pencarian atau pilihan kategori lainnya."}
               </p>
-              {params.size > 0 && (
+              {["q", "category", "sort", "min", "max", "stock"].some((key) => params.has(key)) && (
                 <button
                   type="button"
                   className="store-outline-button"
@@ -291,7 +298,7 @@ export function StoreCatalog({
           title="Filter & urutkan"
           close={() => setFiltersOpen(false)}
         >
-          <Filters initial={location.search} apply={apply} reset={reset} />
+          <Filters initial={location.search} apply={apply} reset={resetFilters} />
         </StoreDialog>
       )}
     </section>

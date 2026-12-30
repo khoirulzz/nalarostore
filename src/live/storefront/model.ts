@@ -1,6 +1,23 @@
 import { catalogPrice, type Product, type Variant, type Order } from "../api";
 
 export type CartLine = { variant_id: string; quantity: number };
+/** Buy-now selection is separate from the persisted cart; the API revalidates it. */
+export function directCheckoutSelection(search: string) {
+  const params = new URLSearchParams(search);
+  const requested = params.has("buy") || params.has("qty");
+  const id = params.get("buy") || "";
+  const rawQuantity = params.get("qty") || "";
+  const line: CartLine | null =
+    requested &&
+    params.getAll("buy").length === 1 &&
+    params.getAll("qty").length === 1 &&
+    /^[a-z0-9_-]{1,100}$/i.test(id) &&
+    /^[1-9][0-9]?$/.test(rawQuantity)
+      ? { variant_id: id, quantity: Number(rawQuantity) }
+      : null;
+  return { requested, line };
+}
+
 export function available(v?: Variant) {
   const stock = Number(v?.available_stock);
   return v?.status === "active" && Number.isFinite(stock)

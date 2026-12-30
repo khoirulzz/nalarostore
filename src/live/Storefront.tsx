@@ -9,7 +9,8 @@ import {
   type CSSProperties,
   type FormEvent,
 } from "react";
-import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { useLocation, useParams } from "react-router-dom";
+import { Link, useNavigate } from "./storefront/navigation";
 import { MediaImage } from "../components/MediaImage";
 import { Icon } from "../components/Icon";
 import { StoreChat } from "./Engagement";
@@ -42,6 +43,7 @@ import {
   accentForeground,
   addToCart,
   available,
+  directCheckoutSelection,
   readCart,
   type CartLine,
 } from "./storefront/model";
@@ -129,6 +131,11 @@ export function LiveStore({
       return [];
     }
   });
+  const directSelection = directCheckoutSelection(path === "/checkout" ? location.search : "");
+  const direct = directSelection.requested;
+  const purchaseLines = direct
+    ? directSelection.line ? [directSelection.line] : []
+    : lines;
   const splitCatalog = !demo && !preview && !isTracking;
   const [stockRevision, setStockRevision] = useState(0);
   const detailSlug = path.startsWith("/product/") ? path.slice("/product/".length) : "";
@@ -140,7 +147,7 @@ export function LiveStore({
     splitCatalog && quickProduct ? endpoint + "/products?detail=" + encodeURIComponent(quickProduct.slug) : null,
     revision + stockRevision,
   );
-  const cartIds = lines.map(line => line.variant_id)
+  const cartIds = purchaseLines.map(line => line.variant_id)
     .filter(id => /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id)).sort().join(",");
   const cartDetail = useData<{products: Product[]}>(
     splitCatalog && cartIds ? endpoint + "/products?variants=" + encodeURIComponent(cartIds) : null,
@@ -255,7 +262,7 @@ export function LiveStore({
   }, [authOpen, quickProduct]);
   const all = catalog.value?.products || [];
   const purchasable = splitCatalog ? [...(cartDetail.value?.products ?? []), ...(detail.value ? [detail.value.product] : []), ...(quickDetail.value ? [quickDetail.value.product] : [])] : all;
-  const items = lines.flatMap((line) => {
+  const items = purchaseLines.flatMap((line) => {
     const product = purchasable.find((p) =>
         p.variants.some((v) => v.id === line.variant_id),
       ),
@@ -345,7 +352,7 @@ export function LiveStore({
   function search(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const q = String(new FormData(e.currentTarget).get("q") || "").trim();
-    const next = new URLSearchParams(location.search);
+    const next = new URLSearchParams();
     if (q) next.set("q", q);
     else next.delete("q");
     navigate(base + "/catalog" + (next.size ? "?" + next : ""));
@@ -438,7 +445,7 @@ export function LiveStore({
           Pratinjau toko · Pesanan tidak dapat dibuat di sini.{" "}
           <Link
             to={
-              new URLSearchParams(location.search).has("adminStore")
+              new URLSearchParams(location.search).get("adminStore") === params.sid
                 ? `/admin?tab=overview&store=${params.sid}`
                 : "/app/settings"
             }
@@ -535,9 +542,10 @@ export function LiveStore({
           <section className="store-shell store-section" role="status">{cartDetail.error || "Memeriksa stok keranjang…"}{cartDetail.error && <button type="button" onClick={() => setRevision(value => value + 1)}>Coba lagi</button>}</section>
         ) : path === "/checkout" ? (
           <StoreCheckout
-            key={endpoint}
+            key={endpoint + (direct ? ":" + (directSelection.line?.variant_id ?? "invalid") + ":" + (directSelection.line?.quantity ?? 0) : "")}
             endpoint={endpoint}
             base={base}
+            direct={direct}
             items={items}
             settings={s}
             enabled={
@@ -548,13 +556,13 @@ export function LiveStore({
               demo
                 ? (method) => {
                     demo.complete(items, method);
-                    commit([]);
+                    if (!direct) commit([]);
                     setNotice(null);
                     navigate(base + "/complete");
                   }
                 : undefined
             }
-            invalid={items.length !== lines.length}
+            invalid={items.length !== purchaseLines.length || (direct && !directSelection.line)}
             platform={!hostname}
             onSignIn={
               !hostname && !preview
@@ -562,7 +570,7 @@ export function LiveStore({
                 : undefined
             }
             onComplete={(raw) => {
-              commit([]);
+              if (!direct) commit([]);
               setNotice(null);
               navigate(base + "/track/" + raw);
             }}

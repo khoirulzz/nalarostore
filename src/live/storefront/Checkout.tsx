@@ -1,8 +1,11 @@
 import { useMemo, useEffect, useState, type FormEvent } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "./navigation";
 import { CheckoutAccount, useBuyerSession } from "../BuyerAccount";
 import { api, rupiah, type Settings } from "../api";
 import { type CheckoutItem } from "./Cart";
+import { available } from "./model";
+import { EmptyState } from "./Commerce";
+import { isCheckoutPhone } from "../../../shared/checkout-contact";
 
 export function StoreCheckout({
   endpoint,
@@ -16,6 +19,7 @@ export function StoreCheckout({
   onSignIn,
   platform,
   demo = false,
+  direct = false,
   onDemoComplete,
 }: {
   endpoint: string;
@@ -29,6 +33,7 @@ export function StoreCheckout({
   onSignIn?: () => void;
   platform: boolean;
   demo?: boolean;
+  direct?: boolean;
   onDemoComplete?: (method: string) => void;
 }) {
   const [method, setMethod] = useState(
@@ -36,12 +41,25 @@ export function StoreCheckout({
     ),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const methodAllowed = method === "pickup" ? s.pickup_enabled : s.delivery_enabled;
+  const stockChanged = items.some((item) => item.quantity > available(item.variant));
+  const canSubmit = enabled && !invalid && items.length > 0 && !stockChanged && methodAllowed;
+  useEffect(() => {
+    if (!methodAllowed) {
+      if (s.pickup_enabled) setMethod("pickup");
+      else if (s.delivery_enabled) setMethod("local_flat");
+    }
+  }, [methodAllowed, s.pickup_enabled, s.delivery_enabled]);
   const subtotal = items.reduce((a, i) => a + i.price * i.quantity, 0),
     shipping = method === "pickup" ? 0 : Number(s.shipping_fee_idr),
     total = subtotal + shipping;
   const session = useBuyerSession();
   const buyer = demo ? null : session;
-  const storageKey = "checkout-v1:" + endpoint + ":" + (buyer?.uid || "guest");
+  const storageKey =
+    "checkout-v1:" + endpoint + ":" + (buyer?.uid || "guest") +
+    (direct ? ":direct:" + (items[0]?.variant_id || "invalid") + ":" + (items[0]?.quantity || 0) : "");
+  const returnPath =
+    direct ? base + (items[0] ? "/product/" + items[0].product.slug : "/catalog") : base + "/cart";
   const [contact, setContact] = useState({
     name: "",
     phone: "",
@@ -71,12 +89,12 @@ export function StoreCheckout({
   }, [storageKey]);
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busy) return;
+    if (busy || !canSubmit) return;
     const form = e.currentTarget;
     const errors: Record<string, string> = {};
     const messages: Record<string, string> = {
       name: "Isi nama lengkap, minimal 2 karakter.",
-      phone: "Isi nomor WhatsApp yang benar (8–25 karakter).",
+      phone: "Isi nomor WhatsApp yang benar (8–15 digit).",
       email: "Periksa alamat email yang kamu masukkan.",
       address: "Isi alamat lengkap, minimal 12 karakter.",
     };
@@ -94,19 +112,16 @@ export function StoreCheckout({
       }
     }
     if (contact.name.trim().length < 2) errors.name = messages.name;
+    if (!isCheckoutPhone(contact.phone)) errors.phone = messages.phone;
+    if (method === "local_flat" && contact.address.trim().length < 12)
+      errors.address = messages.address;
     setFieldErrors(errors);
     if (Object.keys(errors).length) {
-      (first || form.querySelector<HTMLInputElement>('[name="name"]'))?.focus();
+      (first || form.querySelector<HTMLElement>(`[name="${Object.keys(errors)[0]}"]`))?.focus();
       return;
     }
     if (demo) {
-      if (
-        enabled &&
-        !invalid &&
-        items.length &&
-        items.every((i) => i.quantity <= Number(i.variant.available_stock))
-      )
-        onDemoComplete?.(method);
+      onDemoComplete?.(method);
       return;
     }
     setBusy(true);
@@ -126,7 +141,7 @@ export function StoreCheckout({
           expected_total: total,
           customer_name: f.get("name"),
           contact_email: f.get("email") || "",
-          contact_phone: f.get("phone"),
+          contact_phone: contact.phone.trim(),
           address: f.get("address") || "",
           shipping_method: method,
         },
@@ -143,10 +158,19 @@ export function StoreCheckout({
       setBusy(false);
     }
   }
+  if (!items.length)
+    return (
+      <section className="store-shell checkout-page">
+        <EmptyState title={direct ? "Produk belum tersedia." : "Keranjangmu masih kosong."} base={base}>
+          <p>{direct ? "Pilihan produk ini tidak tersedia. Pilih kembali produk dari katalog." : invalid ? "Produk sebelumnya sudah tidak tersedia. Perbarui keranjang terlebih dahulu." : "Pilih produk sebelum membuat pesanan."}</p>
+          {invalid && !direct && <Link to={base + "/cart"}>Perbarui keranjang</Link>}
+        </EmptyState>
+      </section>
+    );
   return (
     <div className="store-shell checkout-page">
-      <Link to={base + "/cart"} className="back-link">
-        ← Kembali ke keranjang
+      <Link to={returnPath} className="back-link">
+        ← {direct ? "Kembali ke produk" : "Kembali ke keranjang"}
       </Link>
       <h1>{demo ? "Pemesanan demo" : "Selesaikan pemesanan."}</h1>
       <p>
@@ -200,10 +224,14 @@ export function StoreCheckout({
           Pemesanan belum dibuka. Hubungi toko untuk informasi.
         </p>
       )}
-      {invalid && (
-        <p className="live-error">
-          Ada produk yang tidak tersedia. Perbarui keranjang terlebih dahulu.
-        </p>
+      {(invalid || stockChanged) && (
+        <div className="live-error" role="alert">
+          <p>{direct ? "Stok produk berubah. Pilih kembali jumlah yang tersedia." : "Stok atau ketersediaan produk berubah. Perbarui keranjang terlebih dahulu."}</p>
+          <Link to={returnPath}>{direct ? "Tinjau produk" : "Tinjau keranjang"}</Link>
+        </div>
+      )}
+      {!s.pickup_enabled && !s.delivery_enabled && (
+        <p className="live-error" role="alert">Metode pengiriman belum tersedia. Hubungi toko untuk informasi.</p>
       )}
       <form
         className="checkout-layout live-form"
@@ -271,7 +299,8 @@ export function StoreCheckout({
                   setContact((c) => ({ ...c, phone: e.target.value }))
                 }
                 type="tel"
-                pattern="[+0-9 ()-]{8,25}"
+                maxLength={25}
+                inputMode="tel"
                 autoComplete="tel"
               />
               {fieldErrors.phone && (
@@ -320,9 +349,12 @@ export function StoreCheckout({
             <label>
               Metode menerima barang
               <select
-                value={method}
+                name="shipping_method"
+                disabled={!s.pickup_enabled && !s.delivery_enabled}
+                value={methodAllowed ? method : ""}
                 onChange={(e) => setMethod(e.target.value)}
               >
+                {!methodAllowed && <option value="">Belum tersedia</option>}
                 {s.pickup_enabled && (
                   <option value="pickup">Ambil di toko</option>
                 )}
@@ -331,7 +363,7 @@ export function StoreCheckout({
                 )}
               </select>
             </label>
-            {method === "pickup" ? (
+            {!methodAllowed ? null : method === "pickup" ? (
               <p>{s.pickup_address}</p>
             ) : (
               <label>
@@ -383,13 +415,7 @@ export function StoreCheckout({
           )}
           <button
             className="pdp-add"
-            disabled={
-              busy ||
-              !enabled ||
-              invalid ||
-              !items.length ||
-              items.some((i) => i.quantity > Number(i.variant.available_stock))
-            }
+            disabled={busy || !canSubmit}
           >
             {busy
               ? "Mengirim pesanan…"

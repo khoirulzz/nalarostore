@@ -142,7 +142,7 @@ export function Workspace() {
       !value.stores.length &&
       account.value?.user.admin &&
       !adminStore &&
-      location.pathname !== "/app/new"
+      location.pathname !== "/app/new" && location.pathname !== "/app/account"
     )
       navigate("/admin", { replace: true });
   }, [loading, value, account.value, adminStore, navigate, location.pathname]);
@@ -203,9 +203,11 @@ export function Workspace() {
             Toko aktif
             <select
               aria-label="Toko aktif"
+              disabled={!value?.stores.length || Boolean(adminStore)}
               value={sid}
               onChange={(e) => select(e.target.value)}
             >
+              {!value?.stores.length && <option value="">Belum ada toko</option>}
               {value?.stores.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name}
@@ -229,10 +231,10 @@ export function Workspace() {
               {m.label}
             </Link>
           ))}</div>)}
-          <Link to="/app/new" onClick={() => setDrawer(false)}>
+          {!adminStore && <Link to="/app/new" onClick={() => setDrawer(false)}>
             <Icon name="plus" />
             Buat toko
-          </Link>
+          </Link>}
           {account.value?.user.admin && (
             <Link to="/admin" onClick={() => setDrawer(false)}>
               <Icon name="shield" />
@@ -315,10 +317,15 @@ export function Workspace() {
           <Notice error={error} />
           {(loading && !value) || account.loading ? (
             <p aria-busy="true">Memuat toko…</p>
-          ) : !value || !account.value ? (
+          ) : !value || !account.value || error || account.error ? (
             <section className="work-section sc-load-error" role="alert"><h2>Workspace belum dapat dimuat</h2><p>{error||account.error||"Coba muat ulang data toko."}</p><button className="button button-dark" onClick={()=>window.location.reload()}>Coba lagi</button></section>
+          ) : section === "account" ? (
+            <AccountSecurity />
+          ) : adminStore && !sid ? (
+            <p role="status">Toko tidak ditemukan atau akses admin tidak tersedia. <Link to="/admin">Kembali ke admin</Link></p>
           ) : section === "new" || !sid ? (
             <NewStore
+              additional={Boolean(value?.stores.length)}
               onCreated={(id) => {
                 setSelected(id);
                 if (account.value?.user.id)
@@ -332,9 +339,7 @@ export function Workspace() {
             />
           ) : (
             <div key={(account.value?.user.id || "") + ":" + sid}>
-              {section === "account" ? (
-                <AccountSecurity />
-              ) : section === "chat" ? (
+              {section === "chat" ? (
                 <Conversations sid={sid} />
               ) : section === "notifications" ? (
                 <Notifications sid={sid} />
@@ -418,16 +423,18 @@ function storeSlug(value: string): string {
 const validStoreSlug = (value: string) =>
   /^[a-z0-9][a-z0-9-]{1,46}[a-z0-9]$/.test(value);
 
-function NewStore({ onCreated }: { onCreated: (id: string) => void }) {
+function NewStore({ onCreated, additional }: { onCreated: (id: string) => void; additional: boolean }) {
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   const [name, setName] = useState(""),
     [slug, setSlug] = useState(""),
     [manual, setManual] = useState(false),
-    [available, setAvailable] = useState<boolean | null>(null);
+    [available, setAvailable] = useState<boolean | null>(null),
+    [availabilityFailed, setAvailabilityFailed] = useState(false);
   const slugValid = validStoreSlug(slug);
   useEffect(() => {
     setAvailable(null);
+    setAvailabilityFailed(false);
     if (!validStoreSlug(slug)) return;
     let active = true;
     const timer = setTimeout(() => {
@@ -437,7 +444,7 @@ function NewStore({ onCreated }: { onCreated: (id: string) => void }) {
         .then((r) => {
           if (active) setAvailable(r.available);
         })
-        .catch(() => {});
+        .catch(() => { if (active) setAvailabilityFailed(true); });
     }, 400);
     return () => {
       active = false;
@@ -485,7 +492,7 @@ function NewStore({ onCreated }: { onCreated: (id: string) => void }) {
         <span className="new-store-eyebrow">
           LANGKAH PERTAMA · IDENTITAS TOKO
         </span>
-        <h1>Buat toko pertamamu.</h1>
+        <h1>{additional ? "Buat toko baru" : "Buat toko pertamamu."}</h1>
         <p>
           Tentukan nama dan link toko yang mudah diingat. Setelah dibuat, kamu
           bisa melengkapi alamat fisik, produk, pembayaran, serta tampilan toko
@@ -518,7 +525,7 @@ function NewStore({ onCreated }: { onCreated: (id: string) => void }) {
             required
             minLength={3}
             maxLength={48}
-            pattern="[a-z0-9][a-z0-9-]{1,46}[a-z0-9]"
+            pattern={"[a-z0-9][a-z0-9\\-]{1,46}[a-z0-9]"}
             title="Gunakan 3–48 huruf kecil, angka, atau tanda hubung."
             inputMode="url"
             spellCheck={false}
@@ -554,6 +561,8 @@ function NewStore({ onCreated }: { onCreated: (id: string) => void }) {
                 ? "✓ Link tersedia"
                 : "Link sudah digunakan. Coba yang lain."}
             </small>
+          ) : availabilityFailed ? (
+            <small>Ketersediaan link belum dapat diperiksa. Server akan memvalidasinya ketika toko dibuat.</small>
           ) : slugValid ? (
             <small>Memeriksa ketersediaan link…</small>
           ) : null}
@@ -643,8 +652,12 @@ function Overview({ sid, store }: { sid: string; store: Store }) {
             <span className="admin-eyebrow">PERSIAPAN TOKO</span>
             <h2>Siapkan toko, lalu mulai berjualan.</h2>
             <p>
-              {steps.filter((s) => s.done).length} dari 4 langkah selesai.
-              Produk dan pengaturan dapat disiapkan sebelum membeli paket.
+              {error || configuration.error || access.error
+                ? "Sebagian status persiapan belum dapat diperiksa."
+                : loading || configuration.loading || access.loading
+                  ? "Memeriksa persiapan toko…"
+                  : `${steps.filter((s) => s.done).length} dari 4 langkah selesai.`}
+              {" "}Produk dan pengaturan dapat disiapkan sebelum membeli paket.
             </p>
           </div>
           <ol>
@@ -688,14 +701,13 @@ function Overview({ sid, store }: { sid: string; store: Store }) {
                 />
                 <span>
                   {!value.summary.pending && !value.summary.tofulfill && !value.lowStock.length
-                    ? "Operasional aman"
+                    ? (store.status === "published" ? "Operasional aman" : "Belum ada tindakan operasional")
                     : "Perlu perhatian"}
                 </span>
               </div>
               {!value.summary.pending && !value.summary.tofulfill && !value.lowStock.length ? (
                 <p className="work-priority-empty">
-                  Tidak ada pesanan yang menunggu konfirmasi atau stok rendah
-                  saat ini.
+                  Tidak ada pesanan yang menunggu konfirmasi, pengiriman, atau stok rendah saat ini.
                 </p>
               ) : (
                 <div className="priority-columns">
@@ -723,7 +735,7 @@ function Overview({ sid, store }: { sid: string; store: Store }) {
                 <strong>{value.summary.orders}</strong>
               </div>
               <div><span>Pesanan selesai</span><strong>{value.summary.completed??0}</strong></div>
-              <div><span>Rata-rata penjualan produk</span><strong>{rupiah(value.summary.paid?Math.round(Number(value.summary.revenue)/value.summary.paid):0)}</strong></div>
+              <div><span>Rata-rata nilai pesanan</span><strong>{rupiah(value.summary.paid?Math.round(Number(value.summary.revenue)/value.summary.paid):0)}</strong></div>
             </div>
             <div className="sc-overview-grid">
               <section className="work-section sc-trend">
@@ -1041,7 +1053,7 @@ function ProductEditor({
                 name="slug"
                 defaultValue={duplicate&&product?product.slug.slice(0,40).replace(/-+$/,"")+"-"+copySuffix:product?.slug}
                 placeholder="misal: batik-kawung"
-                pattern="[a-z0-9][a-z0-9-]{1,46}[a-z0-9]"
+                pattern={"[a-z0-9][a-z0-9\\-]{1,46}[a-z0-9]"}
                 onChange={(event) => {
                   event.currentTarget.value = storeSlug(
                     event.currentTarget.value,
@@ -1398,8 +1410,8 @@ function Orders({ sid }: { sid: string }) {
         ))}
       </div>
       {loading&&<p className="sc-loading" aria-busy="true">Memuat pesanan…</p>}
-      <div className="live-order-list seller-order-list">
-        {value?.orders.map((order) => (
+      <div className="live-order-list seller-order-list" aria-busy={loading}>
+        {!loading && value?.orders.map((order) => (
           <button
             key={order.id}
             className="seller-order-card"
@@ -1417,8 +1429,9 @@ function Orders({ sid }: { sid: string }) {
                   {order.customer_name}
                 </span>
                 <span className="seller-order-status">
-                  {label(order.payment_status)} ·{" "}
-                  {label(order.fulfillment_status)}
+                  {["canceled", "expired"].includes(order.order_status)
+                    ? label(order.order_status)
+                    : `${label(order.payment_status)} · ${label(order.fulfillment_status)}`}
                 </span>
               </span>
               <span className="seller-order-total">
@@ -1429,7 +1442,7 @@ function Orders({ sid }: { sid: string }) {
           </button>
         ))}
       </div>
-      {value && !loading && !value.orders.length && (
+      {value && !loading && !error && !value.orders.length && (
         <div className="seller-empty" role="status">
           <span className="seller-empty-icon">
             <Icon name="orders" size={25} />
@@ -1675,16 +1688,19 @@ function StoreSettings({
     [error, setError] = useState(""),
     [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false);
-  const { value, error: loadError } = useData<{ settings: Settings }>(
+  const [confirmPause, setConfirmPause] = useState(false);
+  const { value, error: loadError, loading } = useData<{ settings: Settings }>(
     `/api/merchant/stores/${sid}/settings`,
     rev,
   );
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError("");setMessage("");
     const f = new FormData(e.currentTarget);
     const c = { ...value?.settings };
+    try {
     for (const key of [
       "contact_phone",
       "pickup_address",
@@ -1708,7 +1724,6 @@ function StoreSettings({
         qrisKey === undefined ? value?.settings.qris_media_key : qrisKey,
       low_stock_threshold: Number(f.get("low_stock_threshold")),
     });
-    try {
       Object.assign(c, {
         store_name: f.get("store_name"),
         store_description: f.get("store_description"),
@@ -1716,6 +1731,7 @@ function StoreSettings({
       await api(`/api/merchant/stores/${sid}/settings`, "PUT", c);
       refresh();
       setMessage("Pengaturan disimpan.");
+      setQrisKey(undefined);
       setRev((r) => r + 1);
     } catch (e) {
       setError((e as Error).message);
@@ -1761,13 +1777,17 @@ function StoreSettings({
     }
   }
   async function publish() {
+    if (busy) return;
     setBusy(true);
+    setError("");
+    setMessage("");
     try {
       await api(`/api/merchant/stores/${sid}/publish`, "POST", {
         publish: store.status !== "published",
       });
       refresh();
       setMessage("Status toko diperbarui.");
+      setConfirmPause(false);
     } catch (e) {
       if (
         e instanceof APIError &&
@@ -1793,7 +1813,7 @@ function StoreSettings({
         {!design&&<button
           className="button button-dark"
           disabled={busy}
-          onClick={publish}
+          onClick={() => store.status === "published" ? setConfirmPause(true) : void publish()}
         >
           <Icon
             name={store.status === "published" ? "close" : "check"}
@@ -1836,7 +1856,18 @@ function StoreSettings({
           </button>
         </details>
       </section>}
-      <Notice error={loadError || error} />
+      <Notice error={loadError || (!confirmPause ? error : "")} />
+      {loading && <p className="seller-loading" role="status" aria-busy="true">Memuat pengaturan toko…</p>}
+      {confirmPause && (
+        <AdminModal title="Jeda toko?" busy={busy} close={() => { setConfirmPause(false); setError(""); }}>
+          <p>Katalog tidak dapat diakses pelanggan selama toko dijeda. Pesanan lama tetap dapat dikelola dari Seller Center.</p>
+          {error && <p className="live-error" role="alert">{error}</p>}
+          <div className="admin-dialog-actions">
+            <button type="button" className="button" onClick={() => setConfirmPause(false)} disabled={busy}>Batal</button>
+            <button type="button" className="button button-dark" onClick={publish} disabled={busy}>{busy ? "Menjeda…" : "Jeda toko"}</button>
+          </div>
+        </AdminModal>
+      )}
       {message && (
         <p className="notice" role="status">
           {message}
@@ -1927,7 +1958,7 @@ function StoreSettings({
           </div>
         </section>
       )}
-      {value && (
+      {value && !loading && !loadError && (
         <form
           className="live-form live-editor seller-settings-form"
           key={rev}
@@ -2223,6 +2254,14 @@ function Billing({ sid }: { sid: string }) {
       setBusy(false);
     }
   }
+  if (!data.value || data.error) {
+    return <div className="seller-billing-page">
+      <div className="seller-page-intro"><h1>Langganan toko</h1></div>
+      <Notice error={data.error} />
+      {data.loading ? <p className="seller-loading" role="status" aria-busy="true">Memuat langganan toko…</p>
+        : <button className="button button-dark" onClick={() => setRev(r => r + 1)}>Coba lagi</button>}
+    </div>;
+  }
   return (
     <div className="seller-billing-page">
       <div className="seller-page-intro">
@@ -2367,6 +2406,8 @@ function Billing({ sid }: { sid: string }) {
               </article>
             ))}
           </div>
+        ) : plans.error ? (
+          <p>Daftar paket belum dapat dimuat. Muat ulang halaman untuk mencoba lagi.</p>
         ) : plans.value ? (
           <div className="seller-inline-empty">
             <Icon name="clock" size={20} />
@@ -2446,8 +2487,10 @@ function Billing({ sid }: { sid: string }) {
           <div className="seller-usage-list">
             {data.value.usage.map((usage, index) => (
               <div className="seller-usage-row" key={index}>
-                <span>{label(usage.feature_code)}</span>
-                <strong>{usage.value}</strong>
+                <span>{usage.feature_code === "media_bytes" ? "Unggahan gambar" : label(usage.feature_code)}</span>
+                <strong>{usage.feature_code === "media_bytes"
+                  ? new Intl.NumberFormat("id-ID", { maximumFractionDigits: 2 }).format(Number(usage.value) / 1000000) + " MB"
+                  : new Intl.NumberFormat("id-ID").format(Number(usage.value))}</strong>
               </div>
             ))}
           </div>

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isCheckoutPhone } from "../../shared/checkout-contact";
 import type { DB } from "./db";
 import {
   assert,
@@ -37,7 +38,7 @@ export const checkoutSchema = z
     expected_total: money,
     customer_name: z.string().trim().min(2).max(120),
     contact_email: z.union([z.email().max(254), z.literal("")]).default(""),
-    contact_phone: z.string().regex(/^[+0-9 ()-]{8,25}$/),
+    contact_phone: z.string().trim().refine(isCheckoutPhone, "Nomor WhatsApp tidak valid."),
     address: z.string().trim().max(2000).default(""),
     shipping_method: z.enum(["pickup", "local_flat"]),
   })

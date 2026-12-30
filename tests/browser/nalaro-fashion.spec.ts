@@ -216,3 +216,56 @@ test("demo product keeps its image and purchase actions in view and exposes prod
   await page.evaluate(() => window.scrollTo(0, 0));
   expect(await page.locator(".sf-purchase-actions").evaluate(el => getComputedStyle(el).position)).toBe("fixed");
 });
+
+test("demo checkout rejects malformed phones, and resetting filters retains current search", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(base + "/catalog?category=Celana%20Batik&q=Kulot&min=100000");
+  await page.getByRole("button", { name: "Filter", exact: false }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Reset", exact: true }).click();
+  await expect(page).toHaveURL(/category=Celana\+Batik&q=Kulot$/);
+  await expect(page.locator(".sf-product-tile")).toHaveCount(1);
+  await page.getByRole("button", { name: "Cari produk di toko", exact: true }).click();
+  await page.getByRole("dialog").getByRole("searchbox").fill("Kebaya");
+  await page.getByRole("dialog").getByRole("button", { name: "Cari", exact: true }).click();
+  await expect(page).toHaveURL(/catalog\?q=Kebaya$/);
+  await expect(page.locator(".sf-product-tile")).not.toHaveCount(0);
+  await page.goto(base + "/product/kebaya-ivory-laras");
+  await page.getByRole("button", { name: "M", exact: true }).click();
+  await page.getByRole("button", { name: "Pesan sekarang" }).click();
+  await page.getByLabel("Nama lengkap", { exact: true }).fill("Pembeli Demo");
+  await page.getByLabel("Nomor WhatsApp", { exact: true }).fill("--------");
+  await page.getByRole("button", { name: /Buat contoh pesanan/ }).click();
+  await expect(page.getByRole("alert")).toContainText("8–15 digit");
+  await expect(page.getByLabel("Nomor WhatsApp", { exact: true })).toBeFocused();
+  await expect(page).toHaveURL(/checkout\?buy=.*&qty=1$/);
+  await page.getByLabel("Nomor WhatsApp", { exact: true }).fill("+62 (812) 3456-789");
+  await page.getByRole("button", { name: /Buat contoh pesanan/ }).click();
+  await expect(page).toHaveURL(/complete$/);
+});
+
+test("buy now purchases the selected variant and quantity without changing existing cart", async ({ page }) => {
+  await page.goto(base);
+  await page.getByRole("button", { name: "Tambah Sarung Batik Sogan Bumi ke keranjang", exact: true }).click();
+  await expect(page.getByRole("link", { name: "Keranjang 1 item", exact: true })).toBeVisible();
+  await page.goto(base + "/product/kebaya-ivory-laras");
+  await page.getByRole("button", { name: "M", exact: true }).click();
+  await page.getByRole("button", { name: "Tambah Kebaya Ivory Laras", exact: true }).click();
+  await page.getByRole("button", { name: "Pesan sekarang" }).click();
+  await expect(page).toHaveURL(/checkout\?buy=.*&qty=2$/);
+  await expect(page.locator(".checkout-summary")).toContainText("Kebaya Ivory Laras");
+  await expect(page.locator(".checkout-summary")).not.toContainText("Sarung Batik Sogan Bumi");
+  await expect(page.locator(".checkout-summary")).toContainText("M × 2");
+  await page.reload();
+  await expect(page.locator(".checkout-summary")).toContainText("Kebaya Ivory Laras");
+  await page.getByLabel("Nama lengkap", { exact: true }).fill("Pembeli Demo");
+  await page.getByLabel("Nomor WhatsApp", { exact: true }).fill("08123456789");
+  await page.getByRole("button", { name: /Buat contoh pesanan/ }).click();
+  await expect(page).toHaveURL(/complete$/);
+  await expect(page.getByRole("link", { name: "Keranjang 1 item", exact: true })).toBeVisible();
+  await page.goto(base + "/cart");
+  await expect(page.locator(".cart-line")).toHaveCount(1);
+  await expect(page.locator(".cart-line")).toContainText("Sarung Batik Sogan Bumi");
+  await page.goto(base + "/checkout?buy=invalid&qty=999");
+  await expect(page.getByRole("heading", { name: "Produk belum tersedia." })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Buat contoh pesanan/ })).toHaveCount(0);
+});
