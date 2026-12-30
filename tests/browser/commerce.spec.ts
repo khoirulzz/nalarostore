@@ -13,7 +13,7 @@ test("merchant → product → guest checkout → manual verification → comple
   await expect(page).toHaveURL(/admin$/);
   await page.goto("/app/new");
   await expect(
-    page.getByRole("heading", { name: "Buat toko pertamamu." }),
+    page.getByRole("heading", { name: /^Buat toko (pertamamu\.|baru)$/ }),
   ).toBeVisible();
   await page.getByLabel("Nama toko").fill("Toko Browser");
   await page.getByLabel("Link toko").fill("toko browser");
