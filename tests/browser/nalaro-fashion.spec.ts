@@ -15,7 +15,7 @@ test("Nalaro Fashion renders ten local product images and responsive commerce pa
   });
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(base);
-  await expect(page.locator(".sf-hero h1")).toHaveText(
+  await expect(page.locator(".ns-slide.current strong")).toHaveText(
     "Batik, untuk setiap cerita.",
   );
   await expect(page.locator(".sf-product-tile")).toHaveCount(10);
@@ -64,14 +64,9 @@ test("Nalaro Fashion renders ten local product images and responsive commerce pa
     .getByRole("link", { name: "Celana Batik", exact: true })
     .click();
   await expect(page.locator(".sf-product-tile")).toHaveCount(2);
-  await page
-    .getByRole("button", { name: "Cari produk di toko", exact: true })
-    .click();
-  await page.getByRole("dialog").getByRole("searchbox").fill("Kulot");
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: "Cari", exact: true })
-    .click();
+  const catalogSearch = page.getByRole("searchbox", { name: "Cari produk", exact: true });
+  await catalogSearch.fill("Kulot");
+  await catalogSearch.press("Enter");
   await expect(page.locator(".sf-product-tile")).toHaveCount(1);
   await page.reload();
   await expect(page.locator(".sf-product-tile")).toHaveCount(1);

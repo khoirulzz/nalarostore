@@ -142,7 +142,7 @@ test("storefront discovery, variants, cart undo, saved products and inline buyer
   page.on("pageerror", (e) => errors.push(e.message));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(base);
-  await expect(page.locator(".sf-hero h1")).toHaveText(
+  await expect(page.locator(".ns-slide.current strong")).toHaveText(
     "Untuk hari yang lebih sederhana.",
   );
   for (const width of [320, 390, 768, 1440]) {
@@ -203,7 +203,7 @@ test("storefront discovery, variants, cart undo, saved products and inline buyer
   await page.goBack();
   await expect(page.locator(".sf-product-tile")).toHaveCount(3);
   await expect(
-    page.getByRole("button", { name: "Tambah Scarf Tenun ke keranjang" }),
+    page.locator(".sf-product-tile").filter({hasText:"Scarf Tenun"}).locator(".sf-quick-add"),
   ).toBeDisabled();
   await page
     .getByRole("button", {
@@ -249,7 +249,7 @@ test("storefront discovery, variants, cart undo, saved products and inline buyer
       },
     }),
   );
-  await page.route("**/api/public/stores/toko-lain-ui/products", (r) =>
+  await page.route("**/api/public/stores/toko-lain-ui/products*", (r) =>
     r.fulfill({ json: { products: [] } }),
   );
   await page.goto("/s/toko-lain-ui/wishlist");

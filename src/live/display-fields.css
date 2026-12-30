@@ -1,0 +1,156 @@
+.ns-category,
+.ns-editor {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+}
+.ns-editor {
+  grid-column: 1/-1;
+  padding: 16px;
+  border: 1px solid #dededb;
+  background: #fafaf9;
+  border-radius: 14px;
+}
+.ns-editor header,
+.ns-dialog header,
+.ns-order,
+.ns-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ns-editor small,
+.ns-category small {
+  font-weight: 400;
+  color: #655e62;
+  line-height: 1.5;
+  font-size: 12px;
+}
+.ns-editor small[role="alert"] {
+  color: #a32b40;
+}
+.ns-tabs {
+  justify-content: flex-start;
+}
+.ns-editor button,
+.ns-category button {
+  border-radius: 10px;
+  border: 1px solid #dedcda;
+  padding: 8px 12px;
+  background: white;
+  color: #33232a;
+  min-height: 40px;
+  font-size: 12px;
+  font-weight: 650;
+}
+.ns-editor button:hover,
+.ns-category button:hover,
+.ns-category [aria-pressed="true"],
+.ns-editor [aria-pressed="true"] {
+  background: #fff2f5;
+  border-color: #f4446a;
+  color: #a41641;
+}
+.ns-tabs button {
+  min-width: 40px;
+}
+.ns-order button:last-child {
+  margin-left: auto;
+  color: #a41641;
+}
+.ns-category .ns-pick {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  text-align: left;
+  width: 100%;
+}
+.ns-pick b {
+  margin-left: auto;
+  color: #b51242;
+}
+.ns-pick svg {
+  flex: none;
+}
+.ns-dialog {
+  width: min(560px, 94vw);
+  border: none;
+  padding: 18px;
+  border-radius: 18px;
+  background: white;
+  color: #231920;
+  max-height: 90dvh;
+  margin: auto;
+}
+.ns-dialog::backdrop {
+  background: #19121980;
+}
+.ns-dialog header button {
+  font-size: 21px;
+  border: 0;
+}
+.ns-filters,
+.ns-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 12px 0;
+}
+.ns-fields label,
+.ns-filters > * {
+  min-width: 0;
+}
+.ns-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 6px;
+  margin-top: 12px;
+  max-height: 48dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 3px;
+}
+.ns-options button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 3px;
+  font-size: 11px;
+  text-align: center;
+}
+.ns-options svg {
+  width: 42px;
+  height: 42px;
+}
+.ns-category .ns-dialog :is(input, select),
+.ns-editor :is(input, select) {
+  min-width: 0;
+  width: 100%;
+  border-radius: 8px;
+  font-size: 14px;
+  padding: 10px;
+  border: 1px solid #d6d3d3;
+  background: white;
+  color: #33232a;
+}
+@media (max-width: 600px) {
+  .ns-fields {
+    grid-template-columns: 1fr;
+  }
+  .ns-dialog {
+    padding: 13px;
+  }
+  .ns-editor {
+    padding: 12px;
+  }
+  .ns-category .ns-dialog :is(input, select) {
+    font-size: 13px;
+    padding-inline: 6px;
+  }
+  .ns-editor button {
+    padding: 6px 9px;
+  }
+}

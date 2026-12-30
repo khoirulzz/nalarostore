@@ -5,6 +5,7 @@ import { startDB, newTestConnection } from "./test-db";
 import { loadLocalEnv, databaseClient } from "./env";
 import { localMedia } from "./local-media";
 import { handleAPI, type RuntimeEnv } from "../worker";
+import { databaseHealth } from "../worker/lib/health";
 import { HttpError, token } from "../worker/lib/security";
 import { expireReservations } from "../worker/lib/commerce";
 import { billingCycle } from "../worker/lib/billing";
@@ -34,6 +35,9 @@ const check = await newConnection();
 try {
   await check.query("SELECT firebase_uid FROM users LIMIT 0");
   await check.query("SELECT pilot_until FROM stores LIMIT 0");
+  await check.query("SELECT category_icons,banners,theme_options FROM store_settings LIMIT 0");
+  await check.query("SELECT variant_groups FROM products LIMIT 0");
+  await check.query("SELECT option_ids,retired_at FROM product_variants LIMIT 0");
 } catch {
   throw Error(
     "Skema belum diperbarui. Jalankan npm run db:migrate pada database yang dipilih.",
@@ -104,6 +108,12 @@ const vite = await createViteServer({
 });
 const server = createServer(async (req, res) => {
   const url = new URL(req.url || "/", appOrigin);
+  if (url.pathname === "/health") {
+    const response = await databaseHealth(new Request(url, { method: req.method }), newConnection);
+    res.writeHead(response.status, Object.fromEntries(response.headers));
+    res.end(Buffer.from(await response.arrayBuffer()));
+    return;
+  }
   if (!url.pathname.startsWith("/api/")) {
     vite.middlewares(req, res);
     return;

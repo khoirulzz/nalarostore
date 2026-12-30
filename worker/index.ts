@@ -1,8 +1,9 @@
 import { adminStoreRoutes, deleteStoreMedia } from "./lib/admin-stores";
 import { connect, type DB } from "./lib/db";
+import { databaseHealth } from "./lib/health";
 import { assert, HttpError, json } from "./lib/security";
 import { authRoutes, identity, rateLimit } from "./lib/auth";
-import { catalogRoutes, productList, publicStore } from "./lib/catalog";
+import { catalogRoutes, catalogSummary, productList, publicStore } from "./lib/catalog";
 import { billingCycle, billingRoutes, publicPlans } from "./lib/billing";
 import {
   checkout,
@@ -74,11 +75,14 @@ export async function handleAPI(
     await db.query(
       "SELECT c.buyer_user_id,p.store_id FROM customer_conversations c CROSS JOIN store_responsible_profiles p LIMIT 0",
     );
+    await db.query("SELECT category_icons,banners,theme_options FROM store_settings LIMIT 0");
+    await db.query("SELECT variant_groups FROM products LIMIT 0");
+    await db.query("SELECT option_ids,retired_at FROM product_variants LIMIT 0");
     return json({
       status: "ok",
       phase: "1-3",
       database: "connected",
-      schema: 7,
+      schema: 10,
       liveCheckout: env.ENABLE_LIVE_CHECKOUT === "true",
     });
   }
@@ -147,8 +151,24 @@ export async function handleAPI(
             )[0]
         : await publicStore(db, m[1] || null, url.hostname, env.ROOT_DOMAIN);
     assert(store, 404, "Pesanan tidak ditemukan.");
-    if (m[2] === "products")
+    if (m[2] === "products") {
+      const detail = url.searchParams.get("detail");
+      const selected = url.searchParams.get("variants");
+      if (detail) {
+        assert(/^[a-z0-9-]{3,80}$/.test(detail), 400, "Link produk tidak valid.");
+        const [product] = await productList(db, store.id, true, undefined, {slug: detail});
+        assert(product, 404, "Produk tidak ditemukan.");
+        return json({product});
+      }
+      if (selected) {
+        const ids = [...new Set(selected.split(","))];
+        assert(ids.length <= 50 && ids.every(id => /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id)), 400, "Pilihan keranjang tidak valid.");
+        return json({products: await productList(db, store.id, true, undefined, {ids})});
+      }
+      if (url.searchParams.get("summary") === "1")
+        return json({products: await catalogSummary(db, store.id)});
       return json({ products: await productList(db, store.id, true) });
+    }
     if (m[2] === "checkout") {
       assert(
         env.ENABLE_LIVE_CHECKOUT === "true",
@@ -217,6 +237,8 @@ export async function handleAPI(
         policies: store.policies,
         accent: store.accent,
         hero_title: store.hero_title,
+        banners: store.banners,
+        theme_options: store.theme_options,
         hero_image_url: store.hero_image_url,
         logo_url: store.logo_url,
         opening_hours: store.opening_hours,
@@ -308,6 +330,10 @@ const handler = {
         destination.pathname = url.pathname;
         destination.search = url.search;
         return Response.redirect(destination, 301);
+      }
+      if (url.pathname === "/health") {
+        const connection = env.HYPERDRIVE?.connectionString;
+        return databaseHealth(request, connection ? () => connect(connection) : undefined);
       }
       if (url.pathname === "/api/live") return json({ status: "ok" });
       if (!url.pathname.startsWith("/api/")) {
@@ -413,10 +439,14 @@ const handler = {
     }
   },
   async scheduled(_event: ScheduledController, env: RuntimeEnv) {
-    if (!env.HYPERDRIVE) return;
+    if (!env.HYPERDRIVE) {
+      console.error("inventory.expiry.unavailable", { reason: "missing_hyperdrive" });
+      return;
+    }
     const db = await connect(env.HYPERDRIVE.connectionString);
     try {
-      await expireReservations(db);
+      const released = await expireReservations(db);
+      console.info("inventory.expiry.completed", { released, scheduledTime: _event.scheduledTime });
       await billingCycle(db);
       await deliverOutbox(db, env.EMAIL, env.EMAIL_FROM);
       await cleanup(db);

@@ -337,12 +337,16 @@ export async function orderRoutes(
         page <= 10000 &&
         [
           "all",
+          "pending",
           "unpaid",
           "paid",
           "completed",
           "shipped",
           "packing",
           "pickup_ready",
+          "canceled",
+          "expired",
+          "to_fulfill",
         ].includes(status) &&
         calendarDate.safeParse(from).success &&
         calendarDate.safeParse(to).success &&
@@ -351,7 +355,7 @@ export async function orderRoutes(
       "Filter pesanan tidak valid.",
     );
     const rows = await db.query(
-      `SELECT id,order_number,customer_name,total_idr,payment_status,fulfillment_status,order_status,created_at FROM orders WHERE store_id=$1 AND (order_number ILIKE $2 OR customer_name ILIKE $2) AND ($3='all' OR payment_status=$3 OR order_status=$3 OR fulfillment_status=$3) AND created_at >= $4::date AND created_at < $5::date+interval '1 day' ORDER BY created_at DESC,id DESC LIMIT 51 OFFSET $6`,
+      `SELECT id,order_number,customer_name,total_idr,payment_status,fulfillment_status,order_status,created_at FROM orders WHERE store_id=$1 AND (order_number ILIKE $2 OR customer_name ILIKE $2) AND ($3='all' OR ($3='to_fulfill' AND payment_status='paid' AND order_status NOT IN ('canceled','expired','completed') AND fulfillment_status IN ('unfulfilled','packing')) OR ($3<>'to_fulfill' AND (payment_status=$3 OR order_status=$3 OR fulfillment_status=$3))) AND created_at >= $4::date AND created_at < $5::date+interval '1 day' ORDER BY created_at DESC,id DESC LIMIT 51 OFFSET $6`,
       [sid, "%" + search + "%", status, from, to, (page - 1) * 50],
     );
     return json({ orders: rows.slice(0, 50), page, hasMore: rows.length > 50 });

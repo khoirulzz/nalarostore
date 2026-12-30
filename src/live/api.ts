@@ -1,3 +1,4 @@
+import type { VariantGroup } from "../../shared/variants";
 import { useEffect, useState } from "react";
 export class APIError extends Error {
   constructor(
@@ -12,6 +13,7 @@ export async function api<T>(
   method = "GET",
   data?: unknown,
   extraHeaders: Record<string, string> = {},
+  signal?: AbortSignal,
 ): Promise<T> {
   const needsAuth =
     /^\/api\/(merchant|admin|auth|customer)\//.test(path) ||
@@ -22,6 +24,7 @@ export async function api<T>(
   const identity = firebase?.auth?.currentUser?.uid;
   const response = await fetch(path, {
     method,
+    signal,
     credentials: "same-origin",
     headers: {
       ...(data ? { "content-type": "application/json" } : {}),
@@ -62,6 +65,7 @@ export function useData<T>(path: string | null, revision = 0) {
     [loading, setLoading] = useState(true);
   useEffect(() => {
     let current = true;
+    const controller = new AbortController();
     setLoading(true);
     setError("");
     if (!path) {
@@ -70,7 +74,7 @@ export function useData<T>(path: string | null, revision = 0) {
         current = false;
       };
     }
-    api<T>(path)
+    api<T>(path, "GET", undefined, {}, controller.signal)
       .then((v) => {
         if (current) {
           setLoadedPath(path);
@@ -85,6 +89,7 @@ export function useData<T>(path: string | null, revision = 0) {
       });
     return () => {
       current = false;
+      controller.abort();
     };
   }, [path, revision]);
   return { value: loadedPath === path ? value : null, error, loading };
@@ -102,6 +107,7 @@ export type User = {
   admin: boolean;
 };
 export type Store = {
+  theme_key?: string;
   pilot_until?: string | null;
   umkm_activated_at?: string | null;
   owner_email?: string;
@@ -114,6 +120,7 @@ export type Store = {
   role: string;
 };
 export type Variant = {
+  option_ids?: string[] | null;
   id?: string;
   sku: string;
   option_label: string;
@@ -125,24 +132,40 @@ export type Variant = {
   image_url?: string | null;
 };
 export type Product = {
+  variant_groups?: VariantGroup[] | null;
+  available_stock?: number;
+  min_price?: number;
+  max_price?: number;
+  variant_count?: number;
   id: string;
   slug: string;
   name: string;
   description: string;
   price_idr: number;
   category: string;
+  category_icon?: string | null;
   primary_image_url: string | null;
   gallery?: { url: string; alt: string }[];
   status: "active" | "draft" | "archived";
   variants: Variant[];
 };
 export function catalogPrice(product: Product) {
-  const prices = product.variants
+  if (product.min_price !== undefined) return Number(product.min_price);
+  const prices = (product.variants ?? [])
     .filter((v) => v.status === "active")
     .map((v) => Number(v.price_override_idr ?? product.price_idr));
   return prices.length ? Math.min(...prices) : Number(product.price_idr);
 }
+export type Banner = {
+  label: string;
+  title: string;
+  image: string;
+  category: string;
+};
 export type Settings = {
+  theme_key?: string;
+  theme_options?: Partial<import("../../shared/store-themes").ThemeOptions>;
+  banners?: Banner[];
   contact_phone: string;
   pickup_address: string;
   shipping_fee_idr: number;

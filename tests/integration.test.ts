@@ -3,7 +3,8 @@ import { execFileSync } from "node:child_process";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { beforeAll, afterAll, describe, it, expect, vi } from "vitest";
 import { startDB, newTestConnection } from "../scripts/test-db";
-import { type DB } from "../worker/lib/db";
+import { DB } from "../worker/lib/db";
+import { databaseHealth } from "../worker/lib/health";
 import { handleAPI, type RuntimeEnv } from "../worker";
 import { HttpError, token } from "../worker/lib/security";
 import { expireReservations, checkout } from "../worker/lib/commerce";
@@ -131,6 +132,7 @@ beforeAll(async () => {
       "POST",
       {
         slug: "kaos-alfa",
+        category_icon: "kaos",
         name: "Kaos Alfa",
         price_idr: 120000,
         status: "active",
@@ -149,6 +151,7 @@ beforeAll(async () => {
     "PUT",
     {
       pickup_address: "Jalan Toko Nomor 1",
+      banners: [{label:"Promo", title:"Kaos terbaru", category:"Produk",image:""}],
       bank_details: "Bank Test 123456789 atas nama Toko Alfa",
       pickup_enabled: true,
       contact_phone: "081234567890",
@@ -171,6 +174,69 @@ beforeAll(async () => {
 afterAll(async () => {
   await db?.client.end();
   await pg?.stop();
+});
+describe("Storefront display", () => {
+  it("returns category art and slides scoped to the seller", async () => {
+    const shop = await request("/api/public/stores/toko-alfa");
+    expect(shop.body.settings.banners[0].title).toBe("Kaos terbaru");
+    const list = await request("/api/public/stores/toko-alfa/products");
+    expect(list.body.products[0].category_icon).toBe("kaos");
+    const other = await request(`/api/merchant/stores/${storeB}/settings`, "GET", undefined, cookieB);
+    expect(other.body.settings.category_icons).toEqual({});
+    expect(other.body.settings.banners).toEqual([]);
+  });
+  it("saves store styling separately from the catalog and rejects invalid presets", async () => {
+    const url = `/api/merchant/stores/${storeA}/settings`;
+    const original = (await request(url, "GET", undefined, cookieA)).body.settings;
+    expect(original.theme_key).toBe("atelier");
+    const options = { photo: "portrait", compact: true, pattern: false };
+    const next = { ...original, theme_key: "rona", theme_options: options, accent: "#88425a" };
+    expect((await request(url, "PUT", next, cookieA)).status).toBe(200);
+    expect((await request(url, "PUT", { ...next, theme_key: "bogus" }, cookieA)).status).toBe(400);
+    expect((await request(url, "PUT", { ...next, theme_options: {photo:"bogus"} }, cookieA)).status).toBe(400);
+    const shop = (await request("/api/public/stores/toko-alfa")).body;
+    expect(shop.store.theme_key).toBe("rona");
+    expect(shop.settings.theme_options).toEqual(options);
+    expect(shop.settings.banners).toEqual(original.banners);
+    const other = await request(`/api/merchant/stores/${storeB}/settings`, "GET", undefined, cookieB);
+    expect(other.body.settings.theme_key).toBe("atelier");
+    expect((await request(url, "PUT", original, cookieA)).status).toBe(200);
+  });
+  it("rejects untrusted banner images", async () => {
+    const result = await request(`/api/merchant/stores/${storeA}/settings`, "PUT", {
+      banners: [{ label:"Promo", title:"Baru", category:"", image:"javascript:alert(1)" }]
+    }, cookieA);
+    expect(result.status).toBe(400);
+  });
+});
+describe("Seller operations workspace",()=>{
+  it("paginates products with SKU, category and status filters while preserving legacy listings",async()=>{
+    const path=`/api/merchant/stores/${storeA}/products`;
+    const filtered=await request(path+"?page=1&q=ALFA-M&category=Produk&status=active","GET",undefined,cookieA);
+    expect(filtered.status).toBe(200);
+    expect(filtered.body.products.map((p:any)=>p.id)).toEqual([product]);
+    expect(filtered.body.categories).toContainEqual({category:"Produk",category_icon:"kaos"});
+    expect(filtered.body.hasMore).toBe(false);
+    expect((await request(path+"?page=2","GET",undefined,cookieA)).body.products).toEqual([]);
+    expect((await request(path+"?page=1&stock=empty","GET",undefined,cookieA)).body.products).toEqual([]);
+    expect((await request(path+"?page=0","GET",undefined,cookieA)).status).toBe(400);
+    expect((await request(path+"?page=1","GET",undefined,cookieB)).status).toBe(404);
+  });
+  it("exposes current stock, history and overview only to the authorized seller",async()=>{
+    const prefix=`/api/merchant/stores/${storeA}`;
+    const stock=await request(prefix+"/inventory?view=stock&page=1&q=ALFA-M","GET",undefined,cookieA);
+    expect(stock.status).toBe(200);
+    expect(stock.body.stock[0]).toMatchObject({sku:"ALFA-M",stock_qty:10,reserved_qty:0,available_stock:10});
+    const history=await request(prefix+"/inventory?view=history&page=1","GET",undefined,cookieA);
+    expect(history.body.movements.length).toBeGreaterThan(0);
+    expect((await request(prefix+"/inventory?view=stock&page=1","GET",undefined,cookieB)).status).toBe(404);
+    const overview=await request(prefix+"/overview","GET",undefined,cookieA);
+    expect(overview.status).toBe(200);
+    expect(overview.body.readyProduct).toBe(true);
+    expect(overview.body.summary).toMatchObject({orders:0,pending:0,completed:0,tofulfill:0});
+    expect(overview.body.daily).toHaveLength(7);
+    expect(overview.body.latestOrders).toEqual([]);
+  });
 });
 describe("Phase 1 identity & tenancy", () => {
   it("accepts Firebase identity, ignores legacy cookies, and disables password routes", async () => {
@@ -377,6 +443,17 @@ describe("Phase 2 commerce invariants", () => {
     );
     expect(tracking.body.order.customer_name).toBeUndefined();
     expect(tracking.body.order.address_json).toBeUndefined();
+    const pending = (await db.query("SELECT id,created_at FROM orders WHERE store_id=$1 AND order_status='pending' ORDER BY created_at DESC LIMIT 1",[storeA]))[0];
+    await db.query("UPDATE orders SET created_at=now()-interval '45 days' WHERE id=$1",[pending.id]);
+    try {
+      const overview=await request(`/api/merchant/stores/${storeA}/overview`,"GET",undefined,cookieA);
+      expect(overview.body.summary.orders).toBe(0);
+      expect(overview.body.summary.pending).toBe(1);
+      const orders=await request(`/api/merchant/stores/${storeA}/orders?status=pending`,"GET",undefined,cookieA);
+      expect(orders.body.orders.map((o:any)=>o.id)).toContain(pending.id);
+    } finally {
+      await db.query("UPDATE orders SET created_at=$2 WHERE id=$1",[pending.id,pending.created_at]);
+    }
     expect(
       (
         await request(
@@ -2482,3 +2559,143 @@ describe("seller and buyer workspace isolation", () => {
   });
 });
 
+
+
+it("checks database connectivity independently from inventory schema readiness", async () => {
+  const probe = await databaseHealth(
+    new Request("http://localhost/health"),
+    newTestConnection,
+  );
+  expect(probe.status).toBe(200);
+  expect(await probe.json()).toEqual({status:"ok",database:"connected"});
+  const readiness = await request("/api/health");
+  expect(readiness.status).toBe(200);
+  expect(readiness.body.schema).toBe(10);
+});
+
+it("preserves SKU identity and stock across structured variant updates, and keeps catalog payloads compact", async () => {
+  const operator = await account("variant-operator@test.invalid");
+  const created = await request("/api/merchant/stores", "POST", {
+    name: "Toko Varian", slug: "toko-varian",
+  }, operator.cookie);
+  expect(created.status).toBe(201);
+  const sid = created.body.id;
+  const url = `/api/merchant/stores/${sid}`;
+  await db.query("UPDATE stores SET pilot_until=now()+interval '7 days' WHERE id=$1", [sid]);
+  await request(url + "/settings", "PUT", {
+    contact_phone: "081234567890",
+    pickup_address: "Alamat toko pengujian",
+    bank_details: "Bank Test 123456",
+    policies: "Informasi pengiriman dan kebijakan pengembalian.",
+  }, operator.cookie);
+
+  const makeProduct = (dimensions: number[], name: string) => {
+    const groups = dimensions.map((count, index) => ({
+      id: crypto.randomUUID(), name: "Kelompok " + (index + 1),
+      options: Array.from({length:count}, (_, option) => ({
+        id: crypto.randomUUID(), label: "Opsi " + (option + 1),
+      })),
+    }));
+    const grid = groups.reduce<string[][]>((rows, group) =>
+      rows.flatMap(row => group.options.map(option => [...row, option.id])), [[]]);
+    return {
+      slug: name, name: "Produk " + name, price_idr: 20000, status: "active",
+      variant_groups: groups,
+      variants: grid.map((ids, index) => ({
+        sku: name + "-" + index, option_label: "Default", option_ids: ids,
+        stock_qty: 2, status: "active",
+      })),
+    };
+  };
+  for (const [dimensions, size] of [
+    [[], 1], [[3], 3], [[5,5], 25], [[5,3,7], 105], [[2,2,2,2], 16], [[20,25], 500],
+  ] as [number[],number][]) {
+    const product = makeProduct(dimensions, "uji-" + size);
+    const result = await request(url + "/products", "POST", product, operator.cookie);
+    expect(result.status, JSON.stringify(result.body)).toBe(201);
+    const [count] = await db.query("SELECT count(*)::int AS n FROM product_variants WHERE product_id=$1", [result.body.id]);
+    expect(count.n).toBe(size);
+  }
+  const invalid = makeProduct([501], "uji-501");
+  expect((await request(url + "/products", "POST", invalid, operator.cookie)).status).toBe(400);
+  const oversizedGrid = makeProduct([20, 26], "uji-grid-520");
+  oversizedGrid.variants = oversizedGrid.variants.slice(0, 1);
+  expect((await request(url + "/products", "POST", oversizedGrid, operator.cookie)).status).toBe(400);
+
+  const original = makeProduct([2,2], "uji-update");
+  const added = await request(url + "/products", "POST", original, operator.cookie);
+  expect(added.status).toBe(201);
+  const listed = await request(url + "/products", "GET", undefined, operator.cookie);
+  const saved = listed.body.products.find((product: any) => product.id === added.body.id);
+  const first = saved.variants[0];
+  const [removed] = saved.variants.slice(-1);
+  const reordered = {
+    ...original,
+    variant_groups: [...original.variant_groups].reverse().map(group => ({...group,name:group.name+" Baru"})),
+    variants: saved.variants.slice(0,-1).map((row: any) => ({
+      id: row.id, sku: row.sku, option_label: row.option_label, option_ids: row.option_ids, status: row.status,
+    })),
+  };
+  const endpoint = url + "/products/" + added.body.id;
+  await db.query("UPDATE product_variants SET stock_qty=1,reserved_qty=1 WHERE id=$1", [first.id]);
+  expect((await request(endpoint, "PUT", reordered, operator.cookie)).status).toBe(200);
+  const [same] = await db.query("SELECT id,stock_qty,reserved_qty FROM product_variants WHERE id=$1", [first.id]);
+  expect(same).toEqual({id:first.id,stock_qty:1,reserved_qty:1});
+  const [retired] = await db.query("SELECT retired_at,status FROM product_variants WHERE id=$1", [removed.id]);
+  expect(retired.retired_at).toBeTruthy();
+  expect(retired.status).toBe("inactive");
+  const stale = {...reordered, variants: reordered.variants.map((row: any) =>
+    row.id === first.id ? {...row,stock_qty:5,expected_stock:2} : row)};
+  expect((await request(endpoint, "PUT", stale, operator.cookie)).status).toBe(409);
+  const belowReservation = {...reordered, variants: reordered.variants.map((row: any) =>
+    row.id === first.id ? {...row,stock_qty:0,expected_stock:1} : row)};
+  expect((await request(endpoint, "PUT", belowReservation, operator.cookie)).status).toBe(409);
+  const incompatible = {...reordered,variants:[reordered.variants[0],{...reordered.variants[1],option_ids:reordered.variants[0].option_ids}]};
+  expect((await request(endpoint, "PUT", incompatible, operator.cookie)).status).toBe(400);
+
+  const publish = await request(url + "/publish","POST",{publish:true},operator.cookie);
+  expect(publish.status,JSON.stringify(publish.body)).toBe(200);
+  const publicProducts = "/api/public/stores/toko-varian/products";
+  async function measure(path: string) {
+    const queries: { sql: string; values: unknown[] }[] = [];
+    const measured = new DB({
+      query(sql, values) {
+        queries.push({sql,values});
+        return db.client.query(sql, values);
+      },
+      end: async () => {},
+    });
+    const heapBefore = process.memoryUsage().heapUsed;
+    const start = performance.now();
+    const response = await handleAPI(measured, new Request("http://localhost" + path), env);
+    const payload = await response.text();
+    return {
+      status: response.status, data: JSON.parse(payload), queries,
+      bytes: new TextEncoder().encode(payload).length,
+      elapsedMs: performance.now() - start,
+      heapDeltaBytes: process.memoryUsage().heapUsed - heapBefore,
+    };
+  }
+  const legacy = await measure(publicProducts);
+  const compact = await measure(publicProducts + "?summary=1");
+  expect(compact.status).toBe(200);
+  expect(compact.data.products.every((product: any) => !("variants" in product))).toBe(true);
+  expect(compact.bytes).toBeLessThan(legacy.bytes / 10);
+  const stats = ({bytes,elapsedMs,heapDeltaBytes,queries}: Awaited<ReturnType<typeof measure>>) =>
+    ({bytes,elapsedMs,heapDeltaBytes,queryCount:queries.length});
+  console.info("Catalog fixture benchmark", {legacy:stats(legacy), compact:stats(compact)});
+  if (process.env.TEST_DATABASE_URL) {
+    for (const [name, result] of [["legacy",legacy],["compact",compact]] as const) {
+      const query = result.queries.find(item => item.sql.includes("FROM products p JOIN store_settings"));
+      expect(query).toBeDefined();
+      const [plan] = await db.query("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + query!.sql, query!.values);
+      console.info("Catalog execution plan", name, JSON.stringify(plan["QUERY PLAN"]));
+    }
+  }
+  const detail = await request(publicProducts + "?detail=uji-500");
+  expect(detail.body.product.variants).toHaveLength(500);
+  const sku = detail.body.product.variants[0].id;
+  const cart = await request(publicProducts + "?variants=" + sku);
+  expect(cart.body.products[0].variants).toHaveLength(1);
+  expect(cart.body.products[0].variants[0].id).toBe(sku);
+});

@@ -1,3 +1,5 @@
+import { combinationPhoto } from "../../shared/variants";
+import { PromoBanner } from "./storefront/PromoBanner";
 import {
   lazy,
   Suspense,
@@ -44,6 +46,10 @@ import {
   type CartLine,
 } from "./storefront/model";
 import "./storefront/storefront.css";
+import "./storefront/market.css";
+import "./storefront/theme.css";
+import {themeKeys, themeKey} from "../../shared/store-themes";
+import {themes,preset,savedLook,previewLook} from "./storefront/themes";
 const AuthDrawer = lazy(() =>
   import("./Auth").then((m) => ({ default: m.AuthDrawer })),
 );
@@ -75,6 +81,7 @@ export function LiveStore({
         : "/api/public/stores/" + slug;
   const path = location.pathname.slice(base.length) || "/",
     isTracking = path.startsWith("/track/");
+  const [trial,setTrial]=useState(()=>demo||preview?previewLook(location.search):null);
   const [revision, setRevision] = useState(0),
     [searchOpen, setSearchOpen] = useState(false),
     [authOpen, setAuthOpen] = useState(false),
@@ -88,7 +95,7 @@ export function LiveStore({
       revision,
     ),
     remoteCatalog = useData<{ products: Product[] }>(
-      demo || isTracking ? null : preview ? endpoint : endpoint + "/products",
+      demo || isTracking ? null : preview ? endpoint : endpoint + "/products?summary=1",
       revision,
     ),
     capabilities = useData<{
@@ -122,6 +129,46 @@ export function LiveStore({
       return [];
     }
   });
+  const splitCatalog = !demo && !preview && !isTracking;
+  const [stockRevision, setStockRevision] = useState(0);
+  const detailSlug = path.startsWith("/product/") ? path.slice("/product/".length) : "";
+  const detail = useData<{product: Product}>(
+    splitCatalog && detailSlug ? endpoint + "/products?detail=" + encodeURIComponent(detailSlug) : null,
+    revision + stockRevision,
+  );
+  const quickDetail = useData<{product: Product}>(
+    splitCatalog && quickProduct ? endpoint + "/products?detail=" + encodeURIComponent(quickProduct.slug) : null,
+    revision + stockRevision,
+  );
+  const cartIds = lines.map(line => line.variant_id)
+    .filter(id => /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id)).sort().join(",");
+  const cartDetail = useData<{products: Product[]}>(
+    splitCatalog && cartIds ? endpoint + "/products?variants=" + encodeURIComponent(cartIds) : null,
+    revision + stockRevision,
+  );
+  useEffect(() => {
+    if (!splitCatalog) return;
+    let refreshedAt = Date.now();
+    const refresh = () => {
+      if (document.visibilityState === "visible" && Date.now() - refreshedAt >= 30000) {
+        refreshedAt = Date.now();
+        if (detailSlug || quickProduct || cartIds) setStockRevision(value => value + 1);
+        else setRevision(value => value + 1);
+      }
+    };
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("focus", refresh);
+    const interval = window.setInterval(refresh, 30000);
+    return () => {
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("focus", refresh);
+      window.clearInterval(interval);
+    };
+  }, [splitCatalog, detailSlug, quickProduct, cartIds]);
+  useEffect(() => {
+    if (splitCatalog && cartIds && path === "/checkout") setStockRevision(value => value + 1);
+  }, [splitCatalog, cartIds, path]);
+
   const linesRef = useRef(lines),
     noticeId = useRef(0);
   const authReturn = useRef("store-account");
@@ -207,8 +254,9 @@ export function LiveStore({
     return () => window.removeEventListener("keydown", shortcut);
   }, [authOpen, quickProduct]);
   const all = catalog.value?.products || [];
+  const purchasable = splitCatalog ? [...(cartDetail.value?.products ?? []), ...(detail.value ? [detail.value.product] : []), ...(quickDetail.value ? [quickDetail.value.product] : [])] : all;
   const items = lines.flatMap((line) => {
-    const product = all.find((p) =>
+    const product = purchasable.find((p) =>
         p.variants.some((v) => v.id === line.variant_id),
       ),
       variant = product?.variants.find((v) => v.id === line.variant_id);
@@ -217,7 +265,7 @@ export function LiveStore({
           {
             ...line,
             product,
-            variant,
+            variant: {...variant, image_url: variant.image_url || combinationPhoto(product.variant_groups ?? [], variant.option_ids ?? [])},
             price: Number(variant.price_override_idr ?? product.price_idr),
           },
         ]
@@ -230,7 +278,7 @@ export function LiveStore({
       return false;
     }
     commit(result.lines);
-    const product = all.find((p) =>
+    const product = purchasable.find((p) =>
       p.variants.some((v) => v.id === variant.id),
     );
     notify({
@@ -241,7 +289,7 @@ export function LiveStore({
   }
   function update(id: string, quantity: number) {
     if (!Number.isInteger(quantity) || quantity < 1) return;
-    const v = all.flatMap((p) => p.variants).find((v) => v.id === id),
+    const v = purchasable.flatMap((p) => p.variants).find((v) => v.id === id),
       current = linesRef.current.find((l) => l.variant_id === id);
     if (
       !v ||
@@ -265,9 +313,7 @@ export function LiveStore({
       detail: item?.product.name,
       undo: () => {
         if (item) {
-          const current = catalog.value?.products
-            .flatMap((p) => p.variants)
-            .find((v) => v.id === id);
+          const current = purchasable.flatMap((p) => p.variants).find((v) => v.id === id);
           if (current) add(current, line.quantity);
         } else
           notify({ text: "Produk ini sudah tidak tersedia.", error: true });
@@ -289,7 +335,7 @@ export function LiveStore({
       ),
   };
   function quickAdd(p: Product) {
-    if (p.variants.length === 1) add(p.variants[0]);
+    if (!splitCatalog && p.variants.length === 1 && !p.variant_groups?.length) add(p.variants[0]);
     else setQuickProduct(p);
   }
   const askSeller = (product: Product) => {
@@ -347,8 +393,10 @@ export function LiveStore({
   const s = shop.value.settings,
     store = shop.value.store,
     count = lines.reduce((n, l) => n + l.quantity, 0);
+  const look=trial??savedLook(store.theme_key,s);
+  const theme=themes[look.key];
   const found = path.startsWith("/product/")
-    ? all.find((p) => p.slug === path.slice("/product/".length))
+    ? splitCatalog ? detail.value?.product : all.find((p) => p.slug === detailSlug)
     : null;
   const accountURL = new URL(
     "/account",
@@ -356,11 +404,18 @@ export function LiveStore({
   ).href;
   return (
     <div
+      data-theme={look.key}
+      data-pattern={String(look.options.pattern)}
+      data-photo={look.options.photo}
+      data-compact={String(look.options.compact)}
       className={`storefront live-store sf-store ${demo ? "sf-demo-fashion" : ""} ${found ? "sf-has-buybar" : ""} ${path === "/cart" && items.length ? "sf-has-cartbar" : ""} ${notice ? "sf-has-toast" : ""} ${authOpen || searchOpen || quickProduct ? "sf-overlay-open" : ""}`}
       style={
         {
-          "--store-accent": s.accent,
-          "--store-on-accent": accentForeground(s.accent),
+          "--store-accent": look.accent,
+          "--store-on-accent": accentForeground(look.accent),
+          "--sf-paper":theme.paper,
+          "--nt-mark":theme.highlight,
+          "--nt-radius":theme.radius+"px",
         } as CSSProperties
       }
     >
@@ -370,6 +425,9 @@ export function LiveStore({
       {demo && (
         <div className="sf-demo-banner">
           <span>Toko demo</span>
+          <select aria-label="Coba tema" value={look.key} onChange={e=>setTrial(preset(themeKey(e.target.value)))}>
+          {themeKeys.map(k=><option key={k} value={k}>{themes[k].name}</option>)}
+          </select>
           <Link to="/">
             Tentang Nalaro <Icon name="arrow-up-right" size={13} />
           </Link>
@@ -464,15 +522,17 @@ export function LiveStore({
             </Link>
           </nav>
         </div>
+      </header>
+      <main id="store-content" tabIndex={-1}>
         {path === "/" && (
           <div className="store-shell">
             <CategoryRail products={all} base={base} />
           </div>
         )}
-      </header>
-      <main id="store-content" tabIndex={-1}>
         {demo && path === "/complete" ? (
           demo.completion
+        ) : splitCatalog && cartIds && !cartDetail.value && ["/cart", "/checkout"].includes(path) ? (
+          <section className="store-shell store-section" role="status">{cartDetail.error || "Memeriksa stok keranjang…"}{cartDetail.error && <button type="button" onClick={() => setRevision(value => value + 1)}>Coba lagi</button>}</section>
         ) : path === "/checkout" ? (
           <StoreCheckout
             key={endpoint}
@@ -524,7 +584,9 @@ export function LiveStore({
             }
           />
         ) : path.startsWith("/product/") ? (
-          found ? (
+          splitCatalog && detail.loading && !detail.value ? (
+            <section className="store-shell store-section" role="status">Memuat detail produk…</section>
+          ) : found ? (
             <StoreProduct
               key={found.id}
               product={found}
@@ -549,33 +611,15 @@ export function LiveStore({
           />
         ) : path === "/" ? (
           <>
-            <section
-              className={`live-store-hero sf-hero ${s.hero_image_url ? "with-photo" : ""}`}
-            >
-              {s.hero_image_url && (
-                <MediaImage
-                  src={s.hero_image_url}
-                  alt={s.hero_title || `Koleksi ${store.name}`}
-                  fetchPriority="high"
-                  decoding="async"
-                />
-              )}
-              <div>
-                <p className="sf-eyebrow">{store.name}</p>
-                <h1>{s.hero_title || store.name}</h1>
-                <p>
-                  {store.description ||
-                    "Temukan pilihan produk dari toko kami."}
-                </p>
-                <Link className="store-outline-button" to={base + "/catalog"}>
-                  Jelajahi koleksi <Icon name="arrow-up-right" />
-                </Link>
-              </div>
-            </section>
+            <PromoBanner
+              settings={s}
+              name={store.name}
+              base={base}
+              products={all}
+            />
             <section className="store-shell store-section sf-home-products">
               <div className="store-section-head">
                 <div>
-                  <p className="sf-eyebrow">Dari koleksi kami</p>
                   <h2>Pilihan toko</h2>
                 </div>
                 <Link to={base + "/catalog"}>
@@ -600,37 +644,6 @@ export function LiveStore({
                 </div>
               )}
             </section>
-            <section className="sf-store-info">
-              <div className="store-shell">
-                {s.opening_hours && (
-                  <div>
-                    <Icon name="clock" size={23} />
-                    <span>
-                      <small>Jam toko</small>
-                      {s.opening_hours}
-                    </span>
-                  </div>
-                )}
-                {s.pickup_enabled && (
-                  <div>
-                    <Icon name="map-pin" size={23} />
-                    <span>
-                      <small>Ambil di toko</small>
-                      {s.pickup_address || "Hubungi toko untuk lokasi"}
-                    </span>
-                  </div>
-                )}
-                {s.contact_phone && (
-                  <a href={`tel:${s.contact_phone.replace(/[^+0-9]/g, "")}`}>
-                    <Icon name="phone" size={23} />
-                    <span>
-                      <small>Hubungi toko</small>
-                      {s.contact_phone}
-                    </span>
-                  </a>
-                )}
-              </div>
-            </section>
           </>
         ) : (
           <section className="store-shell store-section sf-empty">
@@ -641,45 +654,94 @@ export function LiveStore({
           </section>
         )}
       </main>
-      <footer className="store-footer">
-        <div className="store-shell store-footer-grid">
-          <div>
-            <h2>{store.name}</h2>
-            <p>{store.description}</p>
-            {s.contact_phone && (
-              <a
-                className="sf-footer-contact"
-                href={`tel:${s.contact_phone.replace(/[^+0-9]/g, "")}`}
-              >
-                Hubungi toko <Icon name="arrow-up-right" size={17} />
-              </a>
-            )}
+      <footer className="shop-end">
+        {(s.opening_hours?.trim() ||
+          s.pickup_enabled ||
+          s.delivery_enabled ||
+          s.contact_phone?.trim()) && (
+          <section aria-label="Layanan toko" className="shop-services">
+            <dl className="store-shell">
+              {s.opening_hours?.trim() && (
+                <div>
+                  <dt>
+                    <Icon name="clock" />
+                    Jam buka
+                  </dt>
+                  <dd>{s.opening_hours.trim()}</dd>
+                </div>
+              )}
+              {s.pickup_enabled && (
+                <div>
+                  <dt>
+                    <Icon name="map-pin" />
+                    Ambil di toko
+                  </dt>
+                  <dd>
+                    {s.pickup_address?.trim() || "Tanyakan lokasi ke toko"}
+                  </dd>
+                </div>
+              )}
+              {s.delivery_enabled && (
+                <div>
+                  <dt>
+                    <Icon name="truck" />
+                    Pengiriman
+                  </dt>
+                  <dd>Kurir toko</dd>
+                </div>
+              )}
+              {s.contact_phone?.trim() && (
+                <div>
+                  <dt>
+                    <Icon name="phone" />
+                    Hubungi toko
+                  </dt>
+                  <dd>
+                    <a href={`tel:${s.contact_phone.replace(/[^+0-9]/g, "")}`}>
+                      {s.contact_phone} <Icon name="arrow-up-right" size={14} />
+                    </a>
+                  </dd>
+                </div>
+              )}
+            </dl>
+          </section>
+        )}
+        <div className="store-shell shop-end-body">
+          <div className="shop-signature">
+            <h2>
+              <Link to={base + "/"}>{store.name}</Link>
+            </h2>
+            {store.description && <p>{store.description}</p>}
           </div>
-          <div>
-            <b>Belanja di sini</b>
+          <nav aria-label="Belanja">
+            <h3>Belanja</h3>
             <Link to={base + "/catalog"}>Katalog produk</Link>
             <Link to={base + "/wishlist"}>Produk tersimpan</Link>
-            <Link to={base + "/cart"}>Keranjang belanja</Link>
-          </div>
-          <div>
-            <b>Informasi toko</b>
-            <p>{s.opening_hours}</p>
-            <p>
-              {s.pickup_enabled ? "Ambil di toko tersedia." : ""}
-              {s.delivery_enabled ? " Kurir toko tersedia." : ""}
-            </p>
+            <Link to={base + "/cart"}>Keranjang</Link>
+          </nav>
+          <div className="shop-help">
+            <h3>Informasi</h3>
             <details>
-              <summary>Kebijakan toko</summary>
-              <p className="pre-line">
+              <summary>
+                Kebijakan toko <Icon name="chevron-down" size={16} />
+              </summary>
+              <p>
                 {s.policies ||
                   "Hubungi toko untuk informasi produk, pembayaran, dan pengiriman."}
               </p>
             </details>
           </div>
         </div>
-        <div className="store-shell store-footer-bottom">
-          <span>© {store.name}</span>
-          <a href="https://nalaro.store">Powered by Nalaro Store ↗</a>
+        <div className="shop-colophon">
+          <div className="store-shell">
+            <span>
+              © {new Date().getFullYear()} {store.name}
+            </span>
+            <a href="https://nalaro.store">
+              Didukung oleh <strong>Nalaro Store</strong>{" "}
+              <Icon name="arrow-up-right" size={14} />
+            </a>
+          </div>
         </div>
       </footer>
       {demo
@@ -704,10 +766,15 @@ export function LiveStore({
           close={() => setNotice(null)}
         />
       )}
-      {quickProduct && (
+      {quickProduct && splitCatalog && !quickDetail.value && (
+        <StoreDialog title="Pilih produk" close={() => setQuickProduct(null)}>
+          <p role="status">{quickDetail.error || "Memuat pilihan produk…"}</p>
+        </StoreDialog>
+      )}
+      {quickProduct && (!splitCatalog || quickDetail.value) && (
         <QuickAddSheet
           key={quickProduct.id}
-          product={all.find((p) => p.id === quickProduct.id) || quickProduct}
+          product={splitCatalog ? quickDetail.value!.product : all.find((p) => p.id === quickProduct.id) || quickProduct}
           actions={actions}
           close={() => setQuickProduct(null)}
         />
@@ -753,4 +820,3 @@ export function LiveStore({
     </div>
   );
 }
-
