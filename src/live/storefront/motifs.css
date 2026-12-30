@@ -1,0 +1,7 @@
+[data-theme=atelier]{--nt-pattern:url('/images/kawung.svg')}
+[data-theme=rona]{--nt-pattern:repeating-radial-gradient(ellipse at 100% 115%,transparent 0 17px,#ffffff20 18px 19px,transparent 20px 35px)}
+[data-theme=petik]{--nt-pattern:repeating-linear-gradient(90deg,#ffffff0b 0 14px,transparent 14px 28px),repeating-linear-gradient(0deg,#ffffff0b 0 14px,transparent 14px 28px)}
+[data-theme=pesta]{--nt-pattern:radial-gradient(#ffffff39 1.6px,transparent 1.8px) 0 0/16px 16px}
+[data-theme=sumbu]{--nt-pattern:linear-gradient(#ffffff16 1px,transparent 1px) 0 0/24px 24px,linear-gradient(90deg,#ffffff16 1px,transparent 1px) 0 0/24px 24px}
+[data-theme=ruang]{--nt-pattern:repeating-linear-gradient(125deg,#ffffff14 0 1px,transparent 1px 16px)}
+[data-theme][data-pattern=false]{--nt-pattern:none}

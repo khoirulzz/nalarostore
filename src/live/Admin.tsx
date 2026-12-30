@@ -1,7 +1,10 @@
 import { normalizePlanCode } from "../../shared/plans";
 import { AdminStore, AdminModal } from "./AdminStore";
 import { useState, type FormEvent } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { signOut } from "firebase/auth";
+import { requireFirebase } from "../lib/firebase";
+import "./admin.css";
 import { RequireAuth } from "./Auth";
 import { Icon, type IconName } from "../components/Icon";
 import {
@@ -58,6 +61,7 @@ export function Admin() {
 }
 function AdminPanel() {
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
   const tab = adminTabs.some((t) => t.key === params.get("tab"))
     ? params.get("tab")!
     : "overview";
@@ -71,14 +75,31 @@ function AdminPanel() {
     [action, setAction] = useState<AdminAction | null>(null),
     [pilotDays, setPilotDays] = useState("7"),
     [actionBusy, setActionBusy] = useState(false),
-    [actionError, setActionError] = useState("");
+    [actionError, setActionError] = useState(""),
+    [actionMessage, setActionMessage] = useState(""),
+    [signingOut, setSigningOut] = useState(false),
+    [retrying, setRetrying] = useState<string | null>(null);
   const overview = useData<{
       stores: Store[];
       invoices: Invoice[];
       outbox: { status: string; count: number }[];
-    }>("/api/admin/overview", rev),
-    plans = useData<{ plans: Plan[] }>("/api/admin/plans", rev),
-    leads = useData<{ leads: Lead[] }>("/api/admin/leads", rev),
+      counts?: { unpaid: number; leads: number };
+    }>(
+      (tab === "overview" && !storeId) || (tab === "leads" && lead)
+        ? "/api/admin/overview"
+        : null,
+      rev,
+    ),
+    plans = useData<{ plans: Plan[] }>(
+      tab === "plans" || (tab === "overview" && storeId)
+        ? "/api/admin/plans"
+        : null,
+      rev,
+    ),
+    leads = useData<{ leads: Lead[] }>(
+      tab === "leads" ? "/api/admin/leads" : null,
+      rev,
+    ),
     outbox = useData<{
       events: {
         id: string;
@@ -86,12 +107,15 @@ function AdminPanel() {
         status: string;
         attempts: number;
         next_attempt_at: string;
+        created_at: string;
+        store_name?: string | null;
       }[];
     }>(tab === "outbox" ? "/api/admin/outbox" : null, rev);
   function openAction(kind: AdminAction["kind"], id: string) {
     setAction({ kind, id });
     setPilotDays("7");
     setActionError("");
+    setActionMessage("");
   }
   async function submitAction() {
     if (!action || actionBusy) return;
@@ -124,6 +148,13 @@ function AdminPanel() {
     try {
       await api(endpoint, "POST", payload);
       setAction(null);
+      setActionMessage(
+        action.kind === "invoice"
+          ? "Pembayaran terverifikasi."
+          : action.kind === "domain"
+            ? "Status domain diperbarui."
+            : "Akses toko diperbarui.",
+      );
       setRev((r) => r + 1);
     } catch (e) {
       setActionError((e as Error).message);
@@ -131,18 +162,59 @@ function AdminPanel() {
       setActionBusy(false);
     }
   }
+  const canChangeOverview =
+    Boolean(overview.value) && !overview.loading && !overview.error;
   const storeCount = overview.value?.stores.length;
-  const unpaidCount = overview.value?.invoices.filter((i) =>
-    ["unpaid", "overdue"].includes(i.status),
-  ).length;
-  const leadCount = leads.value?.leads.filter((l) =>
-    ["new", "reviewing"].includes(l.status),
-  ).length;
+  const unpaidCount = overview.value?.counts?.unpaid;
+  const leadCount = overview.value?.counts?.leads;
+  const storesById = new Map(
+    overview.value?.stores.map((store) => [store.id, store]),
+  );
+  const actionStore =
+    action?.kind === "invoice"
+      ? storesById.get(
+          overview.value?.invoices.find((invoice) => invoice.id === action.id)
+            ?.store_id || "",
+        )
+      : storesById.get(action?.id || "");
+  const actionInvoice =
+    action?.kind === "invoice"
+      ? overview.value?.invoices.find((invoice) => invoice.id === action.id)
+      : undefined;
+  const actionTitle =
+    action?.kind === "pilot"
+      ? "Atur masa pilot"
+      : action?.kind === "umkm"
+        ? "Aktifkan program UMKM"
+        : action?.kind === "domain"
+          ? "Verifikasi subdomain"
+          : "Verifikasi pembayaran";
+  const tabError =
+    tab === "overview"
+      ? storeId
+        ? plans.error
+        : overview.error
+      : tab === "plans"
+        ? plans.error
+        : tab === "leads"
+          ? leads.error || (lead ? overview.error : "")
+          : tab === "outbox"
+            ? outbox.error
+            : "";
+  const dataLoading =
+    tab === "overview"
+      ? !storeId && overview.loading
+      : tab === "plans"
+        ? plans.loading
+        : tab === "leads"
+          ? leads.loading || Boolean(lead && overview.loading)
+          : tab === "outbox" && outbox.loading;
   const filteredStores = overview.value?.stores.filter((store) =>
     [
       store.name,
       store.slug,
       store.status,
+      label(store.status),
       store.owner_email || "",
       store.plan_name || "",
     ]
@@ -151,7 +223,14 @@ function AdminPanel() {
       .includes(search.toLowerCase().trim()),
   );
   const filteredInvoices = overview.value?.invoices.filter((invoice) =>
-    [invoice.invoice_number, invoice.status]
+    [
+      invoice.invoice_number,
+      invoice.status,
+      label(invoice.status),
+      storesById.get(invoice.store_id || "")?.name || "",
+      storesById.get(invoice.store_id || "")?.slug || "",
+      storesById.get(invoice.store_id || "")?.owner_email || "",
+    ]
       .join(" ")
       .toLowerCase()
       .includes(search.toLowerCase().trim()),
@@ -162,6 +241,20 @@ function AdminPanel() {
     setLead(null);
     setError("");
     setSearch("");
+    setActionMessage("");
+  }
+  async function logout() {
+    if (signingOut) return;
+    setSigningOut(true);
+    setError("");
+    try {
+      await signOut(requireFirebase());
+      navigate("/login", { replace: true });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSigningOut(false);
+    }
   }
   return (
     <div className="admin-page">
@@ -172,11 +265,28 @@ function AdminPanel() {
             nalaro store<small>ADMIN CONSOLE</small>
           </span>
         </Link>
-        <Link to="/app" className="admin-merchant-link">
-          <Icon name="box" size={18} />
-          <span>Workspace seller</span>
-          <Icon name="arrow-up-right" size={15} />
-        </Link>
+        <div className="admin-header-actions">
+          <Link
+            to="/app"
+            className="admin-merchant-link"
+            aria-label="Workspace seller"
+          >
+            <Icon name="box" size={18} />
+            <span>Workspace seller</span>
+            <Icon name="arrow-up-right" size={15} />
+          </Link>
+          <button
+            type="button"
+            className="admin-merchant-link admin-logout"
+            aria-label="Keluar dari admin"
+            title="Keluar dari akun"
+            disabled={signingOut}
+            onClick={() => void logout()}
+          >
+            <Icon name="logout" size={18} />
+            <span>{signingOut ? "Keluar…" : "Keluar"}</span>
+          </button>
+        </div>
       </header>
       <main className="shell admin-main">
         <div className="admin-intro">
@@ -205,7 +315,13 @@ function AdminPanel() {
             <button
               className="admin-refresh"
               title="Muat ulang data"
-              onClick={() => setRev((r) => r + 1)}
+              aria-label="Muat ulang data"
+              disabled={dataLoading || editing !== false || Boolean(lead)}
+              onClick={() => {
+                setActionMessage("");
+                setError("");
+                setRev((r) => r + 1);
+              }}
             >
               <Icon name="refresh" size={18} /> <span>Segarkan</span>
             </button>
@@ -258,9 +374,19 @@ function AdminPanel() {
             </button>
           ))}
         </div>
-        {(error || overview.error || plans.error || leads.error) && (
-          <p className="live-error" role="alert">
-            {error || overview.error || plans.error || leads.error}
+        {(error || tabError) && (
+          <div className="live-error admin-load-error" role="alert">
+            <p>{error || tabError}</p>
+            {tabError && (
+              <button type="button" onClick={() => setRev((r) => r + 1)}>
+                Coba lagi
+              </button>
+            )}
+          </div>
+        )}
+        {actionMessage && (
+          <p className="admin-success" role="status">
+            {actionMessage}
           </p>
         )}
         {tab === "overview" && storeId && (
@@ -268,12 +394,22 @@ function AdminPanel() {
             key={storeId}
             sid={storeId}
             plans={plans.value?.plans || []}
+            plansLoading={plans.loading || Boolean(plans.error)}
+            revision={rev}
             back={() => setParams({ tab: "overview" })}
             changed={() => setRev((r) => r + 1)}
           />
         )}
-        {tab === "overview" && !storeId && (
-          <div className="admin-overview">
+        {tab === "overview" &&
+          !storeId &&
+          !overview.value &&
+          !overview.error && (
+            <div className="admin-panel admin-empty" role="status">
+              Memuat data platform…
+            </div>
+          )}
+        {tab === "overview" && !storeId && overview.value && (
+          <div className="admin-overview" aria-busy={overview.loading}>
             <div className="admin-overview-toolbar">
               <div>
                 <h2>Aktivitas operasional</h2>
@@ -315,7 +451,10 @@ function AdminPanel() {
                             {store.plan_name || "Belum ada paket aktif"}
                           </span>
                         </div>
-                        <span className="admin-record-status">
+                        <span
+                          className="admin-record-status"
+                          data-status={store.status}
+                        >
                           {label(store.status)}
                         </span>
                       </div>
@@ -330,27 +469,39 @@ function AdminPanel() {
                       <div className="admin-record-actions">
                         <button
                           className="admin-action-primary"
-                          onClick={() =>
-                            setParams({ tab: "overview", store: store.id })
-                          }
+                          onClick={() => {
+                            setActionMessage("");
+                            setParams({ tab: "overview", store: store.id });
+                          }}
                         >
                           <Icon name="settings" size={16} /> Kelola toko
                         </button>
-                        <Link to={`/preview/${store.id}?admin=1`}>
+                        <Link
+                          to={`/preview/${store.id}?adminStore=${store.id}`}
+                        >
                           <Icon name="eye" size={16} /> Pratinjau
                         </Link>
-                        <button onClick={() => openAction("pilot", store.id)}>
+                        <button
+                          disabled={!canChangeOverview}
+                          onClick={() => openAction("pilot", store.id)}
+                        >
                           Atur pilot
                         </button>
                         <button
-                          disabled={Boolean(store.umkm_activated_at)}
+                          disabled={
+                            !canChangeOverview ||
+                            Boolean(store.umkm_activated_at)
+                          }
                           onClick={() => openAction("umkm", store.id)}
                         >
                           {store.umkm_activated_at
                             ? "UMKM sudah diberikan"
                             : "UMKM 6 bulan"}
                         </button>
-                        <button onClick={() => openAction("domain", store.id)}>
+                        <button
+                          disabled={!canChangeOverview}
+                          onClick={() => openAction("domain", store.id)}
+                        >
                           Verifikasi domain
                         </button>
                       </div>
@@ -384,6 +535,12 @@ function AdminPanel() {
                 </div>
                 <span>{filteredInvoices?.length ?? "—"} invoice</span>
               </header>
+              {overview.value.invoices.length === 200 && (
+                <p className="admin-list-note">
+                  Maksimal 200 invoice terbaru ditampilkan, tagihan menunggu
+                  diprioritaskan.
+                </p>
+              )}
               {filteredInvoices?.length ? (
                 <div className="admin-records">
                   {filteredInvoices.map((invoice) => (
@@ -392,8 +549,24 @@ function AdminPanel() {
                         <div className="admin-record-identity">
                           <strong>{invoice.invoice_number}</strong>
                           <span>{rupiah(invoice.amount_idr)}</span>
+                          <span>
+                            {storesById.get(invoice.store_id || "")?.name ||
+                              "Toko tidak ditemukan"}
+                          </span>
+                          <span>
+                            {new Date(invoice.period_start).toLocaleDateString(
+                              "id-ID",
+                            )}{" "}
+                            –{" "}
+                            {new Date(invoice.period_end).toLocaleDateString(
+                              "id-ID",
+                            )}
+                          </span>
                         </div>
-                        <span className="admin-record-status">
+                        <span
+                          className="admin-record-status"
+                          data-status={invoice.status}
+                        >
                           {label(invoice.status)}
                         </span>
                       </div>
@@ -401,6 +574,7 @@ function AdminPanel() {
                         <div className="admin-record-actions">
                           <button
                             className="admin-action-primary"
+                            disabled={!canChangeOverview}
                             onClick={() => openAction("invoice", invoice.id)}
                           >
                             <Icon name="check" size={16} /> Verifikasi
@@ -476,7 +650,19 @@ function AdminPanel() {
                   Buat paket
                 </button>
               </div>
-              <div className="plan-list">
+              {!plans.value && !plans.error && (
+                <div className="admin-panel admin-empty" role="status">
+                  Memuat paket…
+                </div>
+              )}
+              {plans.value && !plans.value.plans.length && (
+                <div className="admin-panel admin-empty">
+                  <Icon name="credit-card" size={27} />
+                  <strong>Belum ada paket</strong>
+                  <p>Buat paket untuk mengatur harga dan akses toko.</p>
+                </div>
+              )}
+              <div className="plan-list" aria-busy={plans.loading}>
                 {plans.value?.plans.map((p) => (
                   <article key={p.id}>
                     <h2>{p.name}</h2>
@@ -499,7 +685,7 @@ function AdminPanel() {
               </div>
             </>
           ))}
-        {tab === "policy" && <BillingPolicy />}
+        {tab === "policy" && <BillingPolicy revision={rev} />}
         {tab === "outbox" && (
           <>
             <h2>Antrean notifikasi</h2>
@@ -507,38 +693,96 @@ function AdminPanel() {
               Notifikasi gagal dapat dicoba ulang setelah konfigurasi pengiriman
               diperiksa.
             </p>
-            {outbox.error && (
-              <p role="alert" className="live-error">
-                {outbox.error}
+            {!outbox.value && !outbox.error && (
+              <div className="admin-panel admin-empty" role="status">
+                Memuat notifikasi…
+              </div>
+            )}
+            {outbox.value && !outbox.value.events.length && (
+              <div className="admin-panel admin-empty">
+                <Icon name="mail" size={27} />
+                <strong>Tidak ada notifikasi yang menunggu</strong>
+                <p>Notifikasi gagal dan dalam antrean akan tampil di sini.</p>
+              </div>
+            )}
+            {outbox.value?.events.length === 100 && (
+              <p className="admin-list-note">
+                Maksimal 100 notifikasi, yang gagal diprioritaskan.
               </p>
             )}
-            {outbox.value?.events.map((event) => (
-              <div key={event.id} className="live-order-row">
-                <span>{event.topic}</span>
-                <span>{label(event.status)}</span>
-                <span>{event.attempts} percobaan</span>
-                {event.status === "failed" && (
-                  <button
-                    onClick={async () => {
-                      try {
-                        await api(
-                          `/api/admin/outbox/${event.id}/retry`,
-                          "POST",
-                          {},
-                        );
-                        setRev((r) => r + 1);
-                      } catch (e) {
-                        setError((e as Error).message);
-                      }
-                    }}
-                  >
-                    Coba kirim ulang
-                  </button>
-                )}
+            {!!outbox.value?.events.length && (
+              <div className="admin-panel" aria-busy={outbox.loading}>
+                {outbox.value.events.map((event) => (
+                  <article key={event.id} className="admin-record">
+                    <div className="admin-record-main">
+                      <div className="admin-record-identity">
+                        <strong>
+                          {event.store_name || "Notifikasi platform"}
+                        </strong>
+                        <span>
+                          {event.topic === "email" ? "Email" : event.topic} ·{" "}
+                          {event.attempts} percobaan
+                        </span>
+                        <span>
+                          Dibuat{" "}
+                          {new Date(event.created_at).toLocaleString("id-ID")}
+                        </span>
+                        {event.status === "pending" && (
+                          <span>
+                            Jadwal berikutnya{" "}
+                            {new Date(event.next_attempt_at).toLocaleString(
+                              "id-ID",
+                            )}
+                          </span>
+                        )}
+                      </div>
+                      <span
+                        className="admin-record-status"
+                        data-status={event.status}
+                      >
+                        {label(event.status)}
+                      </span>
+                    </div>
+                    {event.status === "failed" && (
+                      <div className="admin-record-actions">
+                        <button
+                          type="button"
+                          disabled={
+                            retrying !== null ||
+                            outbox.loading ||
+                            Boolean(outbox.error)
+                          }
+                          onClick={async () => {
+                            if (retrying) return;
+                            setRetrying(event.id);
+                            setError("");
+                            setActionMessage("");
+                            try {
+                              await api(
+                                `/api/admin/outbox/${event.id}/retry`,
+                                "POST",
+                                {},
+                              );
+                              setActionMessage(
+                                "Notifikasi masuk kembali ke antrean.",
+                              );
+                              setRev((r) => r + 1);
+                            } catch (e) {
+                              setError((e as Error).message);
+                            } finally {
+                              setRetrying(null);
+                            }
+                          }}
+                        >
+                          {retrying === event.id
+                            ? "Memproses…"
+                            : "Coba kirim ulang"}
+                        </button>
+                      </div>
+                    )}
+                  </article>
+                ))}
               </div>
-            ))}
-            {outbox.value && !outbox.value.events.length && (
-              <p>Tidak ada notifikasi yang menunggu.</p>
             )}
           </>
         )}
@@ -547,66 +791,105 @@ function AdminPanel() {
             <LeadEditor
               lead={lead}
               stores={overview.value?.stores || []}
+              storesReady={
+                Boolean(overview.value) && !overview.loading && !overview.error
+              }
               done={() => {
                 setLead(null);
                 setRev((r) => r + 1);
               }}
             />
           ) : (
-            <div className="live-order-list">
-              {leads.value?.leads.map((l) => (
-                <button
-                  className="live-order-row"
-                  key={l.id}
-                  onClick={() => setLead(l)}
-                >
-                  <strong>{l.business_name}</strong>
-                  <span>{l.contact_name}</span>
-                  <span>
-                    {l.project_brief.startsWith("[PENGAJUAN PROGRAM UMKM")
-                      ? "Program UMKM"
-                      : "Arsip prospek custom"}
-                  </span>
-                  <span>{label(l.status)}</span>
-                </button>
-              ))}
-            </div>
+            <>
+              {!leads.value && !leads.error && (
+                <div className="admin-panel admin-empty" role="status">
+                  Memuat pengajuan…
+                </div>
+              )}
+              {leads.value && !leads.value.leads.length && (
+                <div className="admin-panel admin-empty">
+                  <Icon name="file" size={27} />
+                  <strong>Belum ada pengajuan</strong>
+                  <p>
+                    Pengajuan UMKM dan prospek proyek akan muncul di halaman
+                    ini.
+                  </p>
+                </div>
+              )}
+              {leads.value?.leads.length === 200 && (
+                <p className="admin-list-note">
+                  Maksimal 200 pengajuan, yang baru dan sedang ditinjau
+                  diprioritaskan.
+                </p>
+              )}
+              {!!leads.value?.leads.length && (
+                <div className="admin-panel" aria-busy={leads.loading}>
+                  {leads.value.leads.map((l) => (
+                    <article className="admin-record" key={l.id}>
+                      <div className="admin-record-main">
+                        <div className="admin-record-identity">
+                          <strong>{l.business_name}</strong>
+                          <span>
+                            {l.contact_name} ·{" "}
+                            {l.project_brief.startsWith(
+                              "[PENGAJUAN PROGRAM UMKM",
+                            )
+                              ? "Program UMKM"
+                              : "Arsip prospek custom"}
+                          </span>
+                        </div>
+                        <span
+                          className="admin-record-status"
+                          data-status={l.status}
+                        >
+                          {label(l.status)}
+                        </span>
+                      </div>
+                      <div className="admin-record-actions">
+                        <button
+                          type="button"
+                          className="admin-action-primary"
+                          onClick={() => setLead(l)}
+                        >
+                          Tinjau pengajuan
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </>
           ))}
       </main>
       {action && (
         <AdminModal
-          title="Konfirmasi tindakan"
+          title={actionTitle}
           busy={actionBusy}
           close={() => setAction(null)}
         >
-          <header className="admin-dialog-head">
-            <span className="admin-eyebrow">KONFIRMASI TINDAKAN</span>
-            <button
-              type="button"
-              aria-label="Tutup dialog"
-              onClick={() => setAction(null)}
-              disabled={actionBusy}
-            >
-              <Icon name="close" size={19} />
-            </button>
-          </header>
-          <h2 id="admin-dialog-title">
-            {action.kind === "pilot"
-              ? "Atur masa pilot"
-              : action.kind === "umkm"
-                ? "Aktifkan program UMKM"
-                : action.kind === "domain"
-                  ? "Verifikasi subdomain"
-                  : "Verifikasi pembayaran"}
-          </h2>
+          {actionStore && (
+            <div className="admin-action-target">
+              <strong>{actionStore.name}</strong>
+              <span>{actionStore.slug}</span>
+              {actionInvoice && (
+                <>
+                  <span>{actionInvoice.invoice_number}</span>
+                  <strong>{rupiah(actionInvoice.amount_idr)}</strong>
+                </>
+              )}
+              {!actionInvoice && actionStore.plan_name && (
+                <span>Paket aktif: {actionStore.plan_name}</span>
+              )}
+            </div>
+          )}
           <p>
             {action.kind === "pilot"
-              ? "Tentukan jumlah hari akses pilot. Gunakan 0 hari untuk mengakhiri akses."
+              ? "Tentukan jumlah hari akses pilot. Jika lebih dari 0 hari, paket dan tagihan belum lunas sebelumnya dibatalkan. Gunakan 0 hari untuk mengakhiri akses pilot."
               : action.kind === "umkm"
-                ? "Pastikan peserta sudah ditinjau dan disetujui. Akses gratis berlangsung enam bulan sejak hari ini."
+                ? "Pastikan peserta sudah ditinjau dan disetujui. Akses gratis enam bulan menggantikan paket dan membatalkan tagihan belum lunas sebelumnya."
                 : action.kind === "domain"
                   ? "Lanjutkan hanya jika DNS, route Worker, dan sertifikat HTTPS telah diuji."
-                  : "Lanjutkan hanya jika dana pembayaran invoice telah diterima dan diperiksa."}
+                  : "Lanjutkan hanya jika dana pembayaran invoice di atas telah diterima dan diperiksa."}
           </p>
           <form
             onSubmit={(e) => {
@@ -899,10 +1182,12 @@ function LeadEditor({
   lead: l,
   done,
   stores,
+  storesReady,
 }: {
   lead: Lead;
   done: () => void;
   stores: Store[];
+  storesReady: boolean;
 }) {
   const program = l.project_brief.startsWith("[PENGAJUAN PROGRAM UMKM");
   const [error, setError] = useState(""),
@@ -911,17 +1196,25 @@ function LeadEditor({
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     try {
-      if (busy) return;
+      if (busy || (program && !storesReady)) return;
       setBusy(true);
       setError("");
       await api("/api/admin/leads/" + l.id, "PUT", {
-        store_id: f.get("store") || null,
+        store_id: program ? f.get("store") || null : l.store_id || null,
         status: f.get("status"),
-        source_ownership: f.get("ownership") || "pending",
-        contract_terms: f.get("terms") || "",
-        reusable_modules: f.get("modules") || "",
-        quote_idr: !f.get("quote") ? null : Number(f.get("quote")),
-        delivery_status: f.get("delivery") || "not_started",
+        source_ownership: program
+          ? l.source_ownership
+          : f.get("ownership") || "pending",
+        contract_terms: program ? l.contract_terms : f.get("terms") || "",
+        reusable_modules: program ? l.reusable_modules : f.get("modules") || "",
+        quote_idr: program
+          ? l.quote_idr
+          : !f.get("quote")
+            ? null
+            : Number(f.get("quote")),
+        delivery_status: program
+          ? l.delivery_status
+          : f.get("delivery") || "not_started",
       });
       done();
     } catch (e) {
@@ -962,8 +1255,15 @@ function LeadEditor({
           <>
             <label>
               Toko peserta
-              <select name="store" defaultValue={l.store_id || ""}>
-                <option value="">Belum membuat toko</option>
+              <select
+                key={storesReady ? "ready" : "loading"}
+                name="store"
+                defaultValue={l.store_id || ""}
+                disabled={!storesReady}
+              >
+                <option value="">
+                  {storesReady ? "Belum membuat toko" : "Memuat daftar toko…"}
+                </option>
                 {stores.map((s) => (
                   <option value={s.id} key={s.id}>
                     {s.name} · {s.owner_email}
@@ -973,8 +1273,9 @@ function LeadEditor({
             </label>
             <p>
               Jika disetujui dan toko dipilih, akses UMKM enam bulan diberikan
-              satu kali. Jika peserta belum membuat toko, simpan persetujuan
-              lalu hubungkan tokonya saat sudah tersedia.
+              satu kali dan menggantikan paket lama beserta tagihan belum lunas.
+              Jika peserta belum membuat toko, simpan persetujuan lalu hubungkan
+              tokonya saat sudah tersedia.
             </p>
           </>
         ) : (
@@ -1030,25 +1331,34 @@ function LeadEditor({
             {error}
           </p>
         )}
-        <button className="button button-dark" disabled={busy}>
+        <button
+          className="button button-dark"
+          disabled={busy || (program && !storesReady)}
+        >
           {busy ? "Menyimpan…" : program ? "Simpan pengajuan" : "Simpan proyek"}
         </button>
       </form>
     </>
   );
 }
-function BillingPolicy() {
-  const { value, error } = useData<{
+function BillingPolicy({ revision }: { revision: number }) {
+  const { value, error, loading } = useData<{
     settings: {
       billing_instructions: string;
       trial_days: number;
       grace_days: number;
     };
-  }>("/api/admin/billing-settings");
+  }>("/api/admin/billing-settings", revision);
   const [message, setMessage] = useState("");
+  const [saveError, setSaveError] = useState("");
+  const [busy, setBusy] = useState(false);
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (busy || loading) return;
     const f = new FormData(e.currentTarget);
+    setBusy(true);
+    setMessage("");
+    setSaveError("");
     try {
       await api("/api/admin/billing-settings", "PUT", {
         billing_instructions: f.get("instructions"),
@@ -1057,7 +1367,9 @@ function BillingPolicy() {
       });
       setMessage("Kebijakan billing disimpan.");
     } catch (e) {
-      setMessage((e as Error).message);
+      setSaveError((e as Error).message);
+    } finally {
+      setBusy(false);
     }
   }
   return (
@@ -1067,9 +1379,18 @@ function BillingPolicy() {
         Berlaku bagi langganan baru. Invoice toko dan pembayaran pelanggan toko
         tetap terpisah.
       </p>
-      {error && <p role="alert">{error}</p>}
-      {value && (
-        <form className="live-form live-editor" onSubmit={save}>
+      {error && (
+        <p role="alert" className="live-error">
+          {error}
+        </p>
+      )}
+      {loading && (
+        <div className="admin-panel admin-empty" role="status">
+          Memuat kebijakan billing…
+        </div>
+      )}
+      {value && !loading && !error && (
+        <form key={revision} className="live-form live-editor" onSubmit={save}>
           <label>
             Rekening / instruksi pembayaran Nalaro
             <textarea
@@ -1097,8 +1418,19 @@ function BillingPolicy() {
               defaultValue={value.settings.grace_days}
             />
           </label>
-          {message && <p role="status">{message}</p>}
-          <button className="button button-dark">Simpan kebijakan</button>
+          {message && (
+            <p role="status" className="admin-success">
+              {message}
+            </p>
+          )}
+          {saveError && (
+            <p role="alert" className="live-error">
+              {saveError}
+            </p>
+          )}
+          <button className="button button-dark" disabled={busy}>
+            {busy ? "Menyimpan…" : "Simpan kebijakan"}
+          </button>
         </form>
       )}
     </>

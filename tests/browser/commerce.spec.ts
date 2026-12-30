@@ -13,7 +13,7 @@ test("merchant → product → guest checkout → manual verification → comple
   await expect(page).toHaveURL(/admin$/);
   await page.goto("/app/new");
   await expect(
-    page.getByRole("heading", { name: "Buat toko pertamamu." }),
+    page.getByRole("heading", { name: /^Buat toko (pertamamu\.|baru)$/ }),
   ).toBeVisible();
   await page.getByLabel("Nama toko").fill("Toko Browser");
   await page.getByLabel("Link toko").fill("toko browser");
@@ -37,7 +37,7 @@ test("merchant → product → guest checkout → manual verification → comple
   for (const route of ["/app", "/app/chat", "/app/notifications", "/app/inventory", "/app/analytics", "/app/responsible"]) {
     await page.goto(route);
     await expect(page.locator(".workspace-current-store strong")).toHaveText("Toko Browser");
-    if (route === "/app") await expect(page.locator(".work-numbers > div")).toHaveCount(2);
+    if (route === "/app") await expect(page.locator(".work-numbers > div")).toHaveCount(4);
     if (route === "/app/analytics") {
       await expect(page.locator(".analytics-stats .analytics-stat")).toHaveCount(6);
       await expect(page.locator(".analytics-daily-row")).toHaveCount(0);
@@ -90,25 +90,26 @@ test("merchant → product → guest checkout → manual verification → comple
   await expect(page.getByLabel("Link foto 1")).toBeVisible();
   await page.getByRole("button", { name: "Hapus foto galeri 1" }).click();
   await expect(page.getByLabel("Link foto 1")).toHaveCount(0);
-  await page.getByRole("button", { name: "Tambah varian" }).click();
-  await expect(
-    page.getByRole("button", { name: "Hapus varian 2" }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "Hapus varian 2" }).click();
-  await expect(
-    page.getByRole("button", { name: "Hapus varian 2" }),
-  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Tambah kelompok" }).click();
+  await page.getByLabel("Nama kelompok 1").fill("Ukuran");
+  await page.getByLabel("Tambah pilihan Ukuran").fill("M");
+  await page.getByLabel("Tambah pilihan Ukuran").press("Enter");
+  await expect(page.locator(".vb-row")).toHaveCount(1);
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button", { name: "Hapus kelompok Ukuran" }).click();
+  await expect(page.locator(".vb-group")).toHaveCount(0);
+  await page.locator(".vb-row-toggle").click();
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth,
     ),
   ).toBe(true);
   await page.getByLabel("Nama produk").fill("Kaos Browser");
+  await page.getByLabel("Kategori",{exact:true}).fill("Pakaian");
   await page.getByLabel("Link produk").fill("kaos-browser");
   await page.getByLabel("Harga (Rp)", { exact: true }).fill("120000");
   await page.getByLabel("SKU", { exact: true }).fill("BROWSER-M");
-  await page.getByLabel("Pilihan", { exact: true }).fill("Ukuran M");
-  await page.getByLabel("Stok total").fill("5");
+  await page.getByLabel("Stok fisik", {exact:true}).last().fill("5");
   await page.getByLabel("Status produk").selectOption("active");
   await page.getByRole("button", { name: "Simpan produk" }).click();
   await expect(
@@ -177,6 +178,10 @@ test("merchant → product → guest checkout → manual verification → comple
   ).toBeVisible();
   await page.goto("/app/settings");
   await page.getByRole("button", { name: "Jeda toko", exact: true }).click();
+  const pauseDialog = page.getByRole("dialog", { name: "Jeda toko?" });
+  await expect(pauseDialog).toBeVisible();
+  await pauseDialog.getByRole("button", { name: "Jeda toko", exact: true }).click();
+  await expect(pauseDialog).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Terbitkan toko" }),
   ).toBeVisible();

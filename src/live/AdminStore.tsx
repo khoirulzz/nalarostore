@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useId,
   useRef,
   useState,
   type FormEvent,
@@ -36,13 +37,11 @@ export function AdminModal({
   busy?: boolean;
 }) {
   const ref = useRef<HTMLElement>(null);
+  const titleId = useId();
   const closeRef = useRef(close),
     busyRef = useRef(busy);
   closeRef.current = close;
   busyRef.current = busy;
-  useEffect(() => {
-    ref.current?.focus();
-  }, [title]);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     const overflow = document.body.style.overflow;
@@ -84,6 +83,9 @@ export function AdminModal({
       previous?.focus();
     };
   }, []);
+  useEffect(() => {
+    ref.current?.focus();
+  }, [title]);
   return (
     <div className="admin-dialog-backdrop">
       <section
@@ -92,10 +94,10 @@ export function AdminModal({
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-label={title}
+        aria-labelledby={titleId}
       >
         <header className="admin-dialog-head">
-          <h2>{title}</h2>
+          <h2 id={titleId}>{title}</h2>
           <button
             type="button"
             disabled={busy}
@@ -113,16 +115,19 @@ export function AdminModal({
 export function AdminStore({
   sid,
   plans,
+  plansLoading,
+  revision,
   back,
   changed,
 }: {
   sid: string;
   plans: Plan[];
+  plansLoading: boolean;
+  revision: number;
   back: () => void;
   changed: () => void;
 }) {
-  const [rev, setRev] = useState(0),
-    [error, setError] = useState(""),
+  const [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [message, setMessage] = useState("");
   const [deletion, setDeletion] = useState<{
@@ -141,12 +146,12 @@ export function AdminStore({
       created_at: string;
       metadata: { reason?: string };
     }[];
-  }>(`/api/admin/stores/${sid}`, rev);
+  }>(`/api/admin/stores/${sid}`, revision);
   function refresh() {
-    setRev((r) => r + 1);
     changed();
   }
   async function mutate(endpoint: string, payload: unknown, method = "PUT") {
+    if (busy) return;
     setBusy(true);
     setError("");
     setMessage("");
@@ -205,12 +210,24 @@ export function AdminStore({
         <button className="back-link" onClick={back}>
           ← Kembali ke daftar toko
         </button>
-        <p role={data.error ? "alert" : undefined}>
+        <p
+          role={data.error ? "alert" : "status"}
+          className={data.error ? "live-error" : undefined}
+        >
           {data.error || "Memuat detail toko…"}
         </p>
+        {data.error && (
+          <button type="button" className="button" onClick={refresh}>
+            Coba lagi
+          </button>
+        )}
       </>
     );
   const { store, subscriptions, stats } = data.value;
+  const activePrices = plans
+    .filter((p) => p.status === "active")
+    .flatMap((p) => p.prices);
+  const canAssign = !plansLoading && activePrices.length > 0;
   const current = subscriptions.find((s) =>
     ["active", "trial", "grace", "past_due"].includes(s.status),
   );
@@ -228,7 +245,9 @@ export function AdminStore({
               {store.slug} · {store.owner_email}
             </p>
           </div>
-          <span className="admin-record-status">{label(store.status)}</span>
+          <span className="admin-record-status" data-status={store.status}>
+            {label(store.status)}
+          </span>
         </div>
         <div className="admin-store-stats">
           <span>
@@ -248,13 +267,13 @@ export function AdminStore({
           </p>
         )}
         <div className="admin-record-actions">
-          <Link className="admin-action-primary" to={`/preview/${sid}?adminStore=${sid}`}>
+          <Link
+            className="admin-action-primary"
+            to={`/preview/${sid}?adminStore=${sid}`}
+          >
             <Icon name="eye" size={16} /> Pratinjau toko
           </Link>
-          <Link
-                  to={`/app?adminStore=${sid}`}
-            onClick={() => localStorage.setItem("nalaro-selected-store", sid)}
-          >
+          <Link to={`/app?adminStore=${sid}`}>
             <Icon name="edit" size={16} /> Kelola isi toko
           </Link>
           {store.status === "published" && (
@@ -295,9 +314,9 @@ export function AdminStore({
         <form className="live-form" onSubmit={assign}>
           <label>
             Paket yang diberikan
-            <select required name="price" defaultValue="">
+            <select required name="price" defaultValue="" disabled={!canAssign}>
               <option value="" disabled>
-                Pilih paket aktif
+                {plansLoading ? "Memuat paket…" : "Pilih paket aktif"}
               </option>
               {plans
                 .filter((p) => p.status === "active")
@@ -336,11 +355,14 @@ export function AdminStore({
             Setelah diganti, fitur dan batas paket baru langsung berlaku. Data
             dan pemakaian bulan berjalan tetap tercatat.
           </p>
-          <button className="button button-dark" disabled={busy}>
+          <button
+            className="button button-dark"
+            disabled={busy || data.loading || Boolean(data.error) || !canAssign}
+          >
             Terapkan paket pengganti
           </button>
         </form>
-        {!plans.some((p) => p.status === "active") && (
+        {!plansLoading && !activePrices.length && (
           <p>
             Buat paket berstatus Aktif terlebih dahulu. Matikan opsi tampil di
             halaman paket untuk paket internal.
@@ -369,7 +391,10 @@ export function AdminStore({
             Alasan perubahan status
             <textarea name="reason" required minLength={5} maxLength={1000} />
           </label>
-          <button className="button" disabled={busy}>
+          <button
+            className="button"
+            disabled={busy || data.loading || Boolean(data.error)}
+          >
             {store.status === "suspended"
               ? "Aktifkan kembali sebagai Draft"
               : "Nonaktifkan toko"}
@@ -378,11 +403,13 @@ export function AdminStore({
       </section>
       <section className="admin-panel admin-store-summary">
         <h3>Domain & riwayat paket</h3>
+        {!data.value.domains.length && <p>Belum ada domain terdaftar.</p>}
         {data.value.domains.map((d) => (
           <p key={d.hostname}>
             {d.hostname} · {label(d.verification_status)}
           </p>
         ))}
+        {!subscriptions.length && <p>Belum ada riwayat langganan.</p>}
         {subscriptions.map((s) => (
           <p key={s.id}>
             <strong>{s.name}</strong> · {label(s.status)} · hingga{" "}
@@ -393,6 +420,7 @@ export function AdminStore({
       </section>
       <section className="admin-panel admin-store-summary">
         <h3>Aktivitas terakhir</h3>
+        {!data.value.activity.length && <p>Belum ada aktivitas tercatat.</p>}
         {data.value.activity.map((a, i) => (
           <p key={i}>
             <strong>{label(a.action)}</strong> ·{" "}
@@ -409,7 +437,7 @@ export function AdminStore({
         </p>
         <button
           className="button admin-danger-button"
-          disabled={busy}
+          disabled={busy || data.loading || Boolean(data.error)}
           onClick={() => {
             setError("");
             setTyped("");

@@ -1,0 +1,124 @@
+.admin-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.admin-header-actions .admin-merchant-link {
+  min-height: 44px;
+}
+.admin-page .admin-logout {
+  border-color: #e4e6e0;
+  color: #394438;
+}
+.admin-action-target {
+  display: grid;
+  gap: 5px;
+  margin-bottom: 16px;
+  padding: 14px;
+  border: 1px solid #e0e5dd;
+  border-radius: 9px;
+  background: #f7f8f5;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.admin-action-target span {
+  color: #555e54;
+  font-size: 12px;
+}
+.admin-list-note {
+  padding: 10px 24px;
+  margin: 0;
+  color: #555e54;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.admin-load-error p {
+  margin: 0 0 8px;
+}
+.admin-load-error button {
+  min-height: 44px;
+  border: 1px solid currentColor;
+  background: transparent;
+  padding: 8px 12px;
+  color: inherit;
+  border-radius: 8px;
+  font: inherit;
+  font-weight: 700;
+}
+.admin-page .admin-record-actions button,
+.admin-page .admin-record-actions a {
+  min-height: 44px;
+}
+.admin-page .admin-record-status[data-status="failed"],
+.admin-page .admin-record-status[data-status="suspended"],
+.admin-page .admin-record-status[data-status="overdue"],
+.admin-page .admin-record-status[data-status="declined"] {
+  background: #f9e9e5;
+  color: #903826;
+}
+.admin-page .admin-record-status[data-status="unpaid"],
+.admin-page .admin-record-status[data-status="pending"],
+.admin-page .admin-record-status[data-status="new"],
+.admin-page .admin-record-status[data-status="reviewing"] {
+  background: #fff3d7;
+  color: #725118;
+}
+.admin-page .admin-record-status[data-status="paid"],
+.admin-page .admin-record-status[data-status="published"],
+.admin-page .admin-record-status[data-status="accepted"] {
+  background: #e6f2e3;
+  color: #2d583b;
+}
+.admin-page .admin-record-identity span,
+.admin-page .admin-empty p,
+.admin-page .admin-kpi > small {
+  color: #626b60;
+}
+.admin-page .admin-record-identity strong {
+  line-height: 1.5;
+}
+.admin-page .admin-dialog-head h2 {
+  margin-bottom: 0;
+}
+.admin-page .admin-dialog-head button {
+  min-width: 44px;
+  min-height: 44px;
+  flex-shrink: 0;
+}
+.admin-page .admin-dialog-actions {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.admin-page .plan-list article h2 {
+  overflow-wrap: anywhere;
+}
+.admin-page :is(a, button, input, select, textarea):focus-visible {
+  outline: 2px solid #355940;
+  outline-offset: 3px;
+}
+@media (max-width: 767px) {
+  .admin-header-actions
+    .admin-merchant-link
+    > .icon:last-child:not(:first-child) {
+    display: none;
+  }
+  .admin-header-actions .admin-merchant-link {
+    min-width: 44px;
+    padding: 9px;
+    justify-content: center;
+  }
+  .admin-list-note {
+    padding-inline: 16px;
+  }
+}
+@media (max-width: 360px) {
+  .admin-page .live-admin-head {
+    padding-inline: 14px;
+  }
+  .admin-header-actions {
+    gap: 5px;
+  }
+  .admin-page .admin-kpi > strong {
+    font-size: 24px;
+  }
+}

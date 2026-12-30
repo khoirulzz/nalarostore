@@ -1,3 +1,6 @@
+import { ThemePicker } from "./ThemePicker";
+import { VariantBuilder, initialVariantDraft, variantSubmission } from "./VariantBuilder";
+import { CategoryField, BannerEditor } from "./DisplayFields";
 import { AdminModal } from "./AdminStore";
 import { MediaImage } from "../components/MediaImage";
 import { useEffect, useState, type FormEvent } from "react";
@@ -14,6 +17,7 @@ import {
   NotificationBell,
 } from "./Engagement";
 import { SellerGuide } from "./SellerGuide";
+import "./seller-center.css";
 import {
   api,
   APIError,
@@ -26,7 +30,6 @@ import {
   type Settings,
   type Order,
   type Item,
-  type Variant,
   type Plan,
   type Invoice,
   type User,
@@ -41,10 +44,39 @@ const menus: { key: string; label: string; icon: IconName }[] = [
   { key: "notifications", label: "Notifikasi", icon: "bell" },
   { key: "responsible", label: "Penanggung jawab", icon: "shield" },
   { key: "analytics", label: "Analitik", icon: "chart" },
-  { key: "settings", label: "Tampilan & pengaturan", icon: "palette" },
+  { key: "design", label: "Desain toko", icon: "palette" },
+  { key: "settings", label: "Pengaturan toko", icon: "settings" },
   { key: "billing", label: "Langganan", icon: "credit-card" },
   { key: "account", label: "Keamanan akun", icon: "shield" },
 ];
+const menuGroups = [
+  {name:"Utama", keys:[""]},
+  {name:"Operasional", keys:["orders","products","inventory","customers","chat","notifications"]},
+  {name:"Pertumbuhan", keys:["analytics"]},
+  {name:"Toko", keys:["design","settings","billing"]},
+  {name:"Akun", keys:["responsible","account"]},
+];
+function sellerPath(path: string) {
+  const url = new URL(path, window.location.origin);
+  const current = new URLSearchParams(window.location.search);
+  for (const key of ["adminStore","store"]) {
+    const value = current.get(key);
+    if (value) url.searchParams.set(key,value);
+  }
+  return url.pathname + url.search + url.hash;
+}
+function useDebounced(value:string) {
+  const [result,setResult] = useState(value);
+  useEffect(()=>{const timer=window.setTimeout(()=>setResult(value),250);return ()=>window.clearTimeout(timer)},[value]);
+  return result;
+}
+function PageBar({page,hasMore,loading,onChange}:{page:number;hasMore?:boolean;loading:boolean;onChange:(n:number)=>void}) {
+  return <nav className="seller-pagination" aria-label="Halaman daftar">
+    <button disabled={page===1||loading} onClick={()=>onChange(page-1)}><Icon name="chevron-left" size={17}/> Sebelumnya</button>
+    <span>Halaman {page}</span>
+    <button disabled={!hasMore||loading} onClick={()=>onChange(page+1)}>Berikutnya <Icon name="chevron-right" size={17}/></button>
+  </nav>;
+}
 function Notice({ error }: { error: string }) {
   const adminStore = new URLSearchParams(window.location.search).get(
     "adminStore",
@@ -73,15 +105,13 @@ export function Merchant() {
     </RequireAuth>
   );
 }
-function Workspace() {
+export function Workspace() {
   const [rev, setRev] = useState(0);
   const [guideReplay, setGuideReplay] = useState(0);
   const location = useLocation(),
     navigate = useNavigate();
   const adminStore = new URLSearchParams(location.search).get("adminStore");
-  const contextQuery = adminStore
-    ? "?adminStore=" + encodeURIComponent(adminStore)
-    : "";
+  const contextQuery = sellerPath("/app").slice(4);
   const { value, error, loading } = useData<{ stores: Store[] }>(
     adminStore
       ? `/api/admin/workspace/stores/${adminStore}`
@@ -112,7 +142,7 @@ function Workspace() {
       !value.stores.length &&
       account.value?.user.admin &&
       !adminStore &&
-      location.pathname !== "/app/new"
+      location.pathname !== "/app/new" && location.pathname !== "/app/account"
     )
       navigate("/admin", { replace: true });
   }, [loading, value, account.value, adminStore, navigate, location.pathname]);
@@ -149,10 +179,10 @@ function Workspace() {
         "nalaro-selected-store:" + account.value.user.id,
         id,
       );
-    navigate("/app");
+    navigate("/app?store="+encodeURIComponent(id));
   }
   return (
-    <div className="workspace">
+    <div className="workspace seller-center">
       <aside className={`workspace-sidebar ${drawer ? "workspace-open" : ""}`}>
         <div className="workspace-sidebar-top">
           <div className="seller-drawer-header">
@@ -173,9 +203,11 @@ function Workspace() {
             Toko aktif
             <select
               aria-label="Toko aktif"
+              disabled={!value?.stores.length || Boolean(adminStore)}
               value={sid}
               onChange={(e) => select(e.target.value)}
             >
+              {!value?.stores.length && <option value="">Belum ada toko</option>}
               {value?.stores.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name}
@@ -185,21 +217,24 @@ function Workspace() {
           </label>
         </div>
         <nav aria-label="Workspace">
-          {menus.map((m) => (
+          {menuGroups.map(group=><div className="sc-nav-group" key={group.name}>
+            <span className="sc-nav-label">{group.name}</span>
+            {menus.filter(m=>group.keys.includes(m.key)).map((m) => (
             <Link
               key={m.key}
               className={section === m.key ? "active" : ""}
+              aria-current={section===m.key?"page":undefined}
               onClick={() => setDrawer(false)}
-              to={"/app" + (m.key ? "/" + m.key : "") + contextQuery}
+              to={sellerPath("/app" + (m.key ? "/" + m.key : ""))}
             >
               <Icon name={m.icon} />
               {m.label}
             </Link>
-          ))}
-          <Link to="/app/new" onClick={() => setDrawer(false)}>
+          ))}</div>)}
+          {!adminStore && <Link to="/app/new" onClick={() => setDrawer(false)}>
             <Icon name="plus" />
             Buat toko
-          </Link>
+          </Link>}
           {account.value?.user.admin && (
             <Link to="/admin" onClick={() => setDrawer(false)}>
               <Icon name="shield" />
@@ -232,7 +267,10 @@ function Workspace() {
             </span>
             <span className="workspace-store-copy">
               <small className="workspace-store-context">Toko aktif</small>
-              <span className="workspace-current-store" title={store?.name || "Workspace"}>
+              <span
+                className="workspace-current-store"
+                title={store?.name || "Workspace"}
+              >
                 <strong>{store?.name || "Workspace"}</strong>
               </span>
             </span>
@@ -279,8 +317,15 @@ function Workspace() {
           <Notice error={error} />
           {(loading && !value) || account.loading ? (
             <p aria-busy="true">Memuat toko…</p>
+          ) : !value || !account.value || error || account.error ? (
+            <section className="work-section sc-load-error" role="alert"><h2>Workspace belum dapat dimuat</h2><p>{error||account.error||"Coba muat ulang data toko."}</p><button className="button button-dark" onClick={()=>window.location.reload()}>Coba lagi</button></section>
+          ) : section === "account" ? (
+            <AccountSecurity />
+          ) : adminStore && !sid ? (
+            <p role="status">Toko tidak ditemukan atau akses admin tidak tersedia. <Link to="/admin">Kembali ke admin</Link></p>
           ) : section === "new" || !sid ? (
             <NewStore
+              additional={Boolean(value?.stores.length)}
               onCreated={(id) => {
                 setSelected(id);
                 if (account.value?.user.id)
@@ -294,9 +339,7 @@ function Workspace() {
             />
           ) : (
             <div key={(account.value?.user.id || "") + ":" + sid}>
-              {section === "account" ? (
-                <AccountSecurity />
-              ) : section === "chat" ? (
+              {section === "chat" ? (
                 <Conversations sid={sid} />
               ) : section === "notifications" ? (
                 <Notifications sid={sid} />
@@ -314,6 +357,7 @@ function Workspace() {
                 <StoreSettings
                   sid={sid}
                   store={store!}
+                  design={section==="design"}
                   refresh={() => setRev((r) => r + 1)}
                 />
               ) : section === "billing" ? (
@@ -331,7 +375,7 @@ function Workspace() {
         {menus.slice(0, 3).map((m) => (
           <Link
             key={m.key}
-            to={"/app" + (m.key ? "/" + m.key : "") + contextQuery}
+            to={sellerPath("/app" + (m.key ? "/" + m.key : ""))}
             className={section === m.key ? "active" : ""}
             aria-current={section === m.key ? "page" : undefined}
           >
@@ -379,16 +423,18 @@ function storeSlug(value: string): string {
 const validStoreSlug = (value: string) =>
   /^[a-z0-9][a-z0-9-]{1,46}[a-z0-9]$/.test(value);
 
-function NewStore({ onCreated }: { onCreated: (id: string) => void }) {
+function NewStore({ onCreated, additional }: { onCreated: (id: string) => void; additional: boolean }) {
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   const [name, setName] = useState(""),
     [slug, setSlug] = useState(""),
     [manual, setManual] = useState(false),
-    [available, setAvailable] = useState<boolean | null>(null);
+    [available, setAvailable] = useState<boolean | null>(null),
+    [availabilityFailed, setAvailabilityFailed] = useState(false);
   const slugValid = validStoreSlug(slug);
   useEffect(() => {
     setAvailable(null);
+    setAvailabilityFailed(false);
     if (!validStoreSlug(slug)) return;
     let active = true;
     const timer = setTimeout(() => {
@@ -398,7 +444,7 @@ function NewStore({ onCreated }: { onCreated: (id: string) => void }) {
         .then((r) => {
           if (active) setAvailable(r.available);
         })
-        .catch(() => {});
+        .catch(() => { if (active) setAvailabilityFailed(true); });
     }, 400);
     return () => {
       active = false;
@@ -446,7 +492,7 @@ function NewStore({ onCreated }: { onCreated: (id: string) => void }) {
         <span className="new-store-eyebrow">
           LANGKAH PERTAMA · IDENTITAS TOKO
         </span>
-        <h1>Buat toko pertamamu.</h1>
+        <h1>{additional ? "Buat toko baru" : "Buat toko pertamamu."}</h1>
         <p>
           Tentukan nama dan link toko yang mudah diingat. Setelah dibuat, kamu
           bisa melengkapi alamat fisik, produk, pembayaran, serta tampilan toko
@@ -479,7 +525,7 @@ function NewStore({ onCreated }: { onCreated: (id: string) => void }) {
             required
             minLength={3}
             maxLength={48}
-            pattern="[a-z0-9][a-z0-9-]{1,46}[a-z0-9]"
+            pattern={"[a-z0-9][a-z0-9\\-]{1,46}[a-z0-9]"}
             title="Gunakan 3–48 huruf kecil, angka, atau tanda hubung."
             inputMode="url"
             spellCheck={false}
@@ -515,6 +561,8 @@ function NewStore({ onCreated }: { onCreated: (id: string) => void }) {
                 ? "✓ Link tersedia"
                 : "Link sudah digunakan. Coba yang lain."}
             </small>
+          ) : availabilityFailed ? (
+            <small>Ketersediaan link belum dapat diperiksa. Server akan memvalidasinya ketika toko dibuat.</small>
           ) : slugValid ? (
             <small>Memeriksa ketersediaan link…</small>
           ) : null}
@@ -535,32 +583,24 @@ function NewStore({ onCreated }: { onCreated: (id: string) => void }) {
 }
 function Overview({ sid, store }: { sid: string; store: Store }) {
   const { value, error, loading } = useData<{
-    summary: { orders: number; revenue: number; pending: number };
+    summary: { orders: number; revenue: number; pending: number; completed:number; paid:number; tofulfill:number };
+    readyProduct:boolean;
+    latestOrders:Order[];
+    daily:{day:string;revenue:number}[];
     lowStock: { name: string; option_label: string; available_stock: number }[];
   }>(`/api/merchant/stores/${sid}/overview`);
-  const preparation = useData<{ products: Product[] }>(
-    `/api/merchant/stores/${sid}/products`,
-  );
   const configuration = useData<{ settings: Settings }>(
-    `/api/merchant/stores/${sid}/settings`,
+    store.status==="published"?null:`/api/merchant/stores/${sid}/settings`,
   );
   const access = useData<{ accessAvailable: boolean }>(
-    `/api/merchant/stores/${sid}/billing`,
+    store.status==="published"?null:`/api/merchant/stores/${sid}/billing`,
   );
   const steps = [
     {
       name: "Tambahkan produk",
       description: "Isi foto, harga, varian, dan stok.",
       to: "/app/products",
-      done: Boolean(
-        preparation.value?.products.some(
-          (p) =>
-            p.status === "active" &&
-            p.variants.some(
-              (v) => Number(v.stock_qty) > Number(v.reserved_qty || 0),
-            ),
-        ),
-      ),
+      done: Boolean(value?.readyProduct),
     },
     {
       name: "Lengkapi toko",
@@ -601,7 +641,7 @@ function Overview({ sid, store }: { sid: string; store: Store }) {
             Data 30 hari terakhir.
           </p>
         </div>
-        <Link className="button button-dark" to="/app/settings">
+        <Link className="button button-dark" to={sellerPath("/app/settings")}>
           Atur toko
         </Link>
       </div>
@@ -612,14 +652,18 @@ function Overview({ sid, store }: { sid: string; store: Store }) {
             <span className="admin-eyebrow">PERSIAPAN TOKO</span>
             <h2>Siapkan toko, lalu mulai berjualan.</h2>
             <p>
-              {steps.filter((s) => s.done).length} dari 4 langkah selesai.
-              Produk dan pengaturan dapat disiapkan sebelum membeli paket.
+              {error || configuration.error || access.error
+                ? "Sebagian status persiapan belum dapat diperiksa."
+                : loading || configuration.loading || access.loading
+                  ? "Memeriksa persiapan toko…"
+                  : `${steps.filter((s) => s.done).length} dari 4 langkah selesai.`}
+              {" "}Produk dan pengaturan dapat disiapkan sebelum membeli paket.
             </p>
           </div>
           <ol>
             {steps.map((step, i) => (
               <li key={step.name} className={step.done ? "is-complete" : ""}>
-                <Link to={step.to}>
+                <Link to={sellerPath(step.to)}>
                   <span className="seller-step-number">
                     {step.done ? <Icon name="check" size={16} /> : i + 1}
                   </span>
@@ -639,22 +683,42 @@ function Overview({ sid, store }: { sid: string; store: Store }) {
       ) : (
         value && (
           <>
-            <section className={"work-priorities " + (!value.summary.pending && !value.lowStock.length ? "is-clear" : "")}>
+            <section
+              className={
+                "work-priorities " +
+                (!value.summary.pending && !value.summary.tofulfill && !value.lowStock.length
+                  ? "is-clear"
+                  : "")
+              }
+            >
               <div className="work-priority-title">
-                <Icon name={!value.summary.pending && !value.lowStock.length ? "check" : "alert"} />
-                <span>{!value.summary.pending && !value.lowStock.length ? "Operasional aman" : "Perlu perhatian"}</span>
+                <Icon
+                  name={
+                    !value.summary.pending && !value.summary.tofulfill && !value.lowStock.length
+                      ? "check"
+                      : "alert"
+                  }
+                />
+                <span>
+                  {!value.summary.pending && !value.summary.tofulfill && !value.lowStock.length
+                    ? (store.status === "published" ? "Operasional aman" : "Belum ada tindakan operasional")
+                    : "Perlu perhatian"}
+                </span>
               </div>
-              {!value.summary.pending && !value.lowStock.length ? (
+              {!value.summary.pending && !value.summary.tofulfill && !value.lowStock.length ? (
                 <p className="work-priority-empty">
-                  Tidak ada pesanan yang menunggu konfirmasi atau stok rendah saat ini.
+                  Tidak ada pesanan yang menunggu konfirmasi, pengiriman, atau stok rendah saat ini.
                 </p>
               ) : (
                 <div className="priority-columns">
-                  <Link to="/app/orders">
+                  <Link to={sellerPath("/app/orders?status=pending")}>
                     <strong>{value.summary.pending}</strong>
                     <span>Pesanan menunggu konfirmasi</span>
                   </Link>
-                  <Link to="/app/products">
+                  <Link to={sellerPath("/app/orders?status=to_fulfill")}>
+                    <strong>{value.summary.tofulfill??0}</strong><span>Perlu diproses</span>
+                  </Link>
+                  <Link to={sellerPath("/app/products?stock=low")}>
                     <strong>{value.lowStock.length}</strong>
                     <span>Varian stok rendah</span>
                   </Link>
@@ -670,18 +734,33 @@ function Overview({ sid, store }: { sid: string; store: Store }) {
                 <span>Pesanan masuk</span>
                 <strong>{value.summary.orders}</strong>
               </div>
+              <div><span>Pesanan selesai</span><strong>{value.summary.completed??0}</strong></div>
+              <div><span>Rata-rata nilai pesanan</span><strong>{rupiah(value.summary.paid?Math.round(Number(value.summary.revenue)/value.summary.paid):0)}</strong></div>
+            </div>
+            <div className="sc-overview-grid">
+              <section className="work-section sc-trend">
+                <div className="seller-panel-heading"><Icon name="chart" size={19}/><h2>Penjualan 7 hari</h2><Link to={sellerPath("/app/analytics")}>Analitik <Icon name="arrow-up-right" size={15}/></Link></div>
+                <div className="sc-trend-total">{rupiah((value.daily||[]).reduce((sum,d)=>sum+Number(d.revenue),0))}<small>Penjualan produk · WIB</small></div>
+                <div className="sc-chart" role="img" aria-label={(value.daily||[]).map(d=>d.day+": "+rupiah(d.revenue)).join(", ")||"Belum ada data penjualan"}>
+                  {(value.daily||[]).map(d=><div key={d.day}><div className="sc-chart-track"><span title={rupiah(d.revenue)} style={{height:Math.max(2,100*Number(d.revenue)/Math.max(1,...(value.daily||[]).map(a=>Number(a.revenue))))+"%"}}/></div><small>{new Date(d.day+"T12:00:00Z").toLocaleDateString("id-ID",{weekday:"short",timeZone:"UTC"})}</small></div>)}
+                </div>
+              </section>
+              <section className="work-section sc-recent">
+                <div className="seller-panel-heading"><Icon name="orders" size={19}/><h2>Pesanan terbaru</h2><Link to={sellerPath("/app/orders")}>Semua <Icon name="arrow-up-right" size={15}/></Link></div>
+                {value.latestOrders?.length?value.latestOrders.map(o=><Link className="sc-recent-row" key={o.id} to={sellerPath("/app/orders?order="+o.id)}><div><strong>{o.order_number}</strong><small>{o.customer_name}</small></div><div><strong>{rupiah(o.total_idr)}</strong><small>{label(o.order_status)}</small></div><Icon name="chevron-right" size={15}/></Link>):<p className="sc-empty-note">Belum ada pesanan.</p>}
+              </section>
             </div>
             <section className="work-section seller-stock-panel">
               <div className="seller-panel-heading">
                 <Icon name="box" size={19} />
                 <h2>Stok perlu diperhatikan</h2>
-                <Link to="/app/inventory">
+                <Link to={sellerPath("/app/inventory")}>
                   Lihat stok <Icon name="arrow-up-right" size={15} />
                 </Link>
               </div>
               {value.lowStock.length ? (
                 <div className="seller-stock-items">
-                  {value.lowStock.map((v, i) => (
+                  {value.lowStock.slice(0,6).map((v, i) => (
                     <div className="seller-stock-row" key={i}>
                       <span>
                         {v.name} · {v.option_label}
@@ -710,21 +789,30 @@ function Products({ sid }: { sid: string }) {
   const [rev, setRev] = useState(0),
     [editing, setEditing] = useState<Product | null | false>(false),
     [q, setQ] = useState("");
-  const { value, error } = useData<{ products: Product[] }>(
-    `/api/merchant/stores/${sid}/products`,
+  const [page,setPage]=useState(1),[category,setCategory]=useState(""),[status,setStatus]=useState("all"),[stock,setStock]=useState(()=>new URLSearchParams(location.search).get("stock")==="low"?"low":"all");
+  const [categories,setCategories]=useState<Pick<Product,"category"|"category_icon">[]>([]);
+  const [duplicate,setDuplicate]=useState(false);
+  const search=useDebounced(q);
+  const params=new URLSearchParams({page:String(page),q:search,category,status,stock});
+  const { value, error, loading } = useData<{ products: Product[]; categories:Pick<Product,"category"|"category_icon">[];hasMore:boolean;low_stock_threshold?:number }>(
+    `/api/merchant/stores/${sid}/products?${params}`,
     rev,
   );
-  const filteredProducts =
-    value?.products.filter((p) =>
-      p.name.toLowerCase().includes(q.toLowerCase().trim()),
-    ) || [];
+  useEffect(()=>{if(value?.categories)setCategories(value.categories)},[value]);
+  const filteredProducts = value?.products || [];
+  const filtered=!!q||!!category||status!=="all"||stock!=="all";
+  function reset(){setQ("");setCategory("");setStatus("all");setStock("all");setPage(1)}
   if (editing !== false)
     return (
       <ProductEditor
+        products={categories}
         sid={sid}
         product={editing}
+        duplicate={duplicate}
+        lowStockThreshold={value?.low_stock_threshold ?? 5}
         done={() => {
           setEditing(false);
+          setDuplicate(false);
           setRev((r) => r + 1);
         }}
       />
@@ -740,26 +828,32 @@ function Products({ sid }: { sid: string }) {
           <ExportButton sid={sid} resource="products" />
           <button
             className="button button-dark"
-            onClick={() => setEditing(null)}
+            disabled={loading&&!value}
+            onClick={() => {setDuplicate(false);setEditing(null)}}
           >
             <Icon name="plus" size={17} /> Tambah produk
           </button>
         </div>
       </div>
       <Notice error={error} />
-      <label className="seller-search">
+      <div className="sc-filter-panel"><label className="seller-search">
         <span>Cari produk</span>
         <span className="seller-search-control">
           <Icon name="search" size={19} />
           <input
             type="search"
             aria-label="Cari produk"
-            placeholder="Cari nama produk..."
+            placeholder="Nama produk atau SKU"
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => {setQ(e.target.value);setPage(1)}}
           />
         </span>
       </label>
+      <label>Kategori<select value={category} onChange={e=>{setCategory(e.target.value);setPage(1)}}><option value="">Semua kategori</option>{categories.map(c=><option key={c.category}>{c.category}</option>)}</select></label>
+      <label>Status<select value={status} onChange={e=>{setStatus(e.target.value);setPage(1)}}><option value="all">Semua status</option><option value="active">Aktif</option><option value="draft">Draf</option><option value="archived">Diarsipkan</option></select></label>
+      <label>Stok<select value={stock} onChange={e=>{setStock(e.target.value);setPage(1)}}><option value="all">Semua stok</option><option value="low">Stok rendah</option><option value="empty">Stok habis</option></select></label>
+      {filtered&&<button className="seller-text-action" onClick={reset}>Reset filter</button>}</div>
+      {loading&&<p className="sc-loading" aria-busy="true">Memuat katalog…</p>}
       <div className="work-product-list seller-product-list">
         {filteredProducts.map((p) => (
           <article key={p.id}>
@@ -785,26 +879,27 @@ function Products({ sid }: { sid: string }) {
               )}{" "}
               tersedia
             </span>
-            <button aria-label={"Edit " + p.name} onClick={() => setEditing(p)}>
-              <Icon name="edit" />
-            </button>
+            <div className="sc-product-actions">
+              <button aria-label={"Edit " + p.name} title="Edit produk" onClick={() => {setDuplicate(false);setEditing(p)}}><Icon name="edit" size={18}/></button>
+              <button aria-label={"Duplikat " + p.name} title="Duplikat produk" onClick={() => {setDuplicate(true);setEditing(p)}}><Icon name="copy" size={17}/></button>
+            </div>
           </article>
         ))}
       </div>
-      {value && !filteredProducts.length && (
+      {value && !loading && !filteredProducts.length && (
         <div className="seller-empty" role="status">
           <span className="seller-empty-icon">
             <Icon name="box" size={25} />
           </span>
-          <h2>{q ? "Produk tidak ditemukan" : "Katalog masih kosong"}</h2>
+          <h2>{filtered ? "Produk tidak ditemukan" : "Katalog masih kosong"}</h2>
           <p>
-            {q
+            {filtered
               ? "Coba kata pencarian lain."
               : "Tambahkan produk pertama agar pelanggan bisa mulai mengenal tokomu."}
           </p>
-          {q ? (
-            <button className="seller-text-action" onClick={() => setQ("")}>
-              Hapus pencarian
+          {filtered ? (
+            <button className="seller-text-action" onClick={reset}>
+              Hapus filter
             </button>
           ) : (
             <button
@@ -816,39 +911,31 @@ function Products({ sid }: { sid: string }) {
           )}
         </div>
       )}
+      {(page>1||value?.hasMore)&&<PageBar page={page} hasMore={value?.hasMore} loading={loading} onChange={setPage}/>}
     </>
   );
 }
-const defaultVariant: Variant = {
-  sku: "",
-  option_label: "Default",
-  price_override_idr: null,
-  stock_qty: 0,
-  status: "active",
-};
 function ProductEditor({
+  products,
   sid,
   product,
   done,
+  duplicate=false,
+  lowStockThreshold,
 }: {
   sid: string;
+  products: Pick<Product,"category"|"category_icon">[];
   product: Product | null;
   done: () => void;
+  duplicate?:boolean;
+  lowStockThreshold:number;
 }) {
-  const [variants, setVariants] = useState<Variant[]>(
-      product?.variants || [{ ...defaultVariant }],
-    ),
+  const [copySuffix]=useState(()=>crypto.randomUUID().slice(0,6));
+  const [variantDraft, setVariantDraft] = useState(() => initialVariantDraft(product, duplicate)),
     [image, setImage] = useState(product?.primary_image_url || ""),
     [gallery, setGallery] = useState(product?.gallery || []),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
-  function change(
-    i: number,
-    key: keyof Variant,
-    value: string | number | null,
-  ) {
-    setVariants((v) => v.map((x, j) => (j === i ? { ...x, [key]: value } : x)));
-  }
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (gallery.some((photo) => !photo.url.trim())) {
@@ -862,24 +949,22 @@ function ProductEditor({
     setError("");
     try {
       await api(
-        `/api/merchant/stores/${sid}/products${product ? "/" + product.id : ""}`,
-        product ? "PUT" : "POST",
+        `/api/merchant/stores/${sid}/products${product&&!duplicate ? "/" + product.id : ""}`,
+        product&&!duplicate ? "PUT" : "POST",
         {
           slug: f.get("slug"),
           name: f.get("name"),
           description: f.get("description"),
           price_idr: Number(f.get("price")),
           category: f.get("category"),
+          ...(f.has("category_icon")
+            ? { category_icon: f.get("category_icon") || null }
+            : {}),
           primary_image_url: image || null,
           gallery,
           status: f.get("status"),
-          variants: variants.map((v) => ({
-            ...v,
-            price_override_idr:
-              v.price_override_idr === null
-                ? null
-                : Number(v.price_override_idr),
-          })),
+          variant_groups: variantDraft.groups,
+          variants: variantSubmission(variantDraft),
         },
       );
       done();
@@ -917,13 +1002,11 @@ function ProductEditor({
   async function upload(
     file?: File,
     target: "main" | "gallery" = "main",
-    variantIndex?: number,
   ) {
     if (!file || busy) return;
     try {
       const url = await uploadMedia(file);
-      if (variantIndex !== undefined) change(variantIndex, "image_url", url);
-      else if (target === "gallery")
+      if (target === "gallery")
         setGallery((previous) => [...previous, { url, alt: "" }]);
       else setImage(url);
     } catch (error) {
@@ -936,7 +1019,7 @@ function ProductEditor({
         <button type="button" className="seller-editor-back" onClick={done}>
           <Icon name="arrow-left" size={17} /> <span>Kembali ke produk</span>
         </button>
-        <h1>{product ? "Edit produk" : "Tambah produk"}</h1>
+        <h1>{duplicate?"Duplikat produk":product ? "Edit produk" : "Tambah produk"}</h1>
         <p>
           Lengkapi informasi, foto, dan stok agar produk siap ditampilkan di
           tokomu.
@@ -959,7 +1042,7 @@ function ProductEditor({
               <input
                 required
                 name="name"
-                defaultValue={product?.name}
+                defaultValue={duplicate&&product?product.name.slice(0,148)+" (Salinan)":product?.name}
                 maxLength={160}
               />
             </label>
@@ -968,9 +1051,9 @@ function ProductEditor({
               <input
                 required
                 name="slug"
-                defaultValue={product?.slug}
+                defaultValue={duplicate&&product?product.slug.slice(0,40).replace(/-+$/,"")+"-"+copySuffix:product?.slug}
                 placeholder="misal: batik-kawung"
-                pattern="[a-z0-9][a-z0-9-]{1,46}[a-z0-9]"
+                pattern={"[a-z0-9][a-z0-9\\-]{1,46}[a-z0-9]"}
                 onChange={(event) => {
                   event.currentTarget.value = storeSlug(
                     event.currentTarget.value,
@@ -1003,14 +1086,7 @@ function ProductEditor({
                 defaultValue={product?.price_idr || 0}
               />
             </label>
-            <label>
-              Kategori
-              <input
-                required
-                name="category"
-                defaultValue={product?.category || "Produk"}
-              />
-            </label>
+            <CategoryField product={product} products={products} />
           </div>
         </section>
         <section className="seller-editor-section seller-main-photo-section">
@@ -1182,139 +1258,7 @@ function ProductEditor({
             </button>
           </div>
         </section>
-        <section className="seller-editor-section seller-variants-section">
-          <header className="seller-editor-section-head">
-            <div>
-              <Icon name="box" size={19} />
-              <h2>Varian & stok</h2>
-            </div>
-            <span>{variants.length} pilihan</span>
-          </header>
-          <p className="seller-editor-section-help">
-            Atur SKU, ukuran atau warna, serta jumlah stok setiap pilihan
-            produk.
-          </p>
-          {variants.map((v, i) => (
-            <div className="variant-row seller-variant-card" key={v.id || i}>
-              <div className="seller-variant-title">
-                <span>Varian {String(i + 1).padStart(2, "0")}</span>
-                {variants.length > 1 && !v.id ? (
-                  <button
-                    type="button"
-                    className="seller-remove-variant"
-                    aria-label={`Hapus varian ${i + 1}`}
-                    disabled={busy}
-                    onClick={() =>
-                      setVariants((previous) =>
-                        previous.filter((_, current) => current !== i),
-                      )
-                    }
-                  >
-                    <Icon name="close" size={15} /> Hapus varian
-                  </button>
-                ) : (
-                  <span className="seller-variant-meta">
-                    {v.reserved_qty || 0} dalam pesanan
-                  </span>
-                )}
-              </div>
-              <label>
-                SKU
-                <input
-                  required
-                  value={v.sku}
-                  onChange={(e) => change(i, "sku", e.target.value)}
-                />
-              </label>
-              <label>
-                Pilihan
-                <input
-                  required
-                  value={v.option_label}
-                  onChange={(e) => change(i, "option_label", e.target.value)}
-                />
-              </label>
-              <label>
-                Harga khusus (opsional)
-                <input
-                  type="number"
-                  min={0}
-                  value={v.price_override_idr ?? ""}
-                  onChange={(e) =>
-                    change(
-                      i,
-                      "price_override_idr",
-                      e.target.value === "" ? null : Number(e.target.value),
-                    )
-                  }
-                />
-              </label>
-              <div className="seller-variant-image-field">
-                <label htmlFor={`variant-image-${i}`}>
-                  Link foto khusus varian (opsional)
-                </label>
-                <input
-                  id={`variant-image-${i}`}
-                  value={v.image_url || ""}
-                  placeholder="https://..."
-                  onChange={(e) =>
-                    change(i, "image_url", e.target.value || null)
-                  }
-                />
-                <span className="seller-variant-photo-actions">
-                  <label className="seller-variant-upload">
-                    <Icon name="upload" size={15} />
-                    <span>Unggah foto varian</span>
-                    <input
-                      type="file"
-                      aria-label={`Unggah foto varian ${i + 1}`}
-                      accept="image/png,image/jpeg,image/webp"
-                      disabled={busy}
-                      onChange={(event) => {
-                        const file = event.currentTarget.files?.[0];
-                        event.currentTarget.value = "";
-                        void upload(file, "main", i);
-                      }}
-                    />
-                  </label>
-                </span>
-              </div>
-              <label>
-                Stok total
-                <input
-                  required
-                  type="number"
-                  min={v.reserved_qty || 0}
-                  value={v.stock_qty}
-                  onChange={(e) =>
-                    change(i, "stock_qty", Number(e.target.value))
-                  }
-                />
-                <small>{v.reserved_qty || 0} dipesan</small>
-              </label>
-              <label>
-                Status
-                <select
-                  value={v.status}
-                  onChange={(e) => change(i, "status", e.target.value)}
-                >
-                  <option value="active">Aktif</option>
-                  <option value="inactive">Nonaktif</option>
-                </select>
-              </label>
-            </div>
-          ))}
-          <button
-            type="button"
-            className="seller-editor-add seller-add-variant"
-            disabled={busy || variants.length >= 40}
-            onClick={() =>
-              setVariants((previous) => [...previous, { ...defaultVariant }])
-            }
-          >
-            <Icon name="plus" size={18} /> Tambah varian
-          </button>
-        </section>
+        <VariantBuilder value={variantDraft} change={setVariantDraft} disabled={busy} upload={uploadMedia} lowStockThreshold={lowStockThreshold} />
         <section className="seller-editor-section seller-product-visibility">
           <header className="seller-editor-section-head">
             <div>
@@ -1324,7 +1268,7 @@ function ProductEditor({
           </header>
           <label>
             Status produk
-            <select name="status" defaultValue={product?.status || "draft"}>
+            <select name="status" defaultValue={duplicate?"draft":product?.status || "draft"}>
               <option value="draft">Draft</option>
               <option value="active">Terbitkan</option>
               <option value="archived">Arsipkan</option>
@@ -1352,16 +1296,18 @@ function ProductEditor({
   );
 }
 function Orders({ sid }: { sid: string }) {
+  const initialQuery=new URLSearchParams(useLocation().search);
   const [rev, setRev] = useState(0),
-    [selected, setSelected] = useState(""),
-    [filter, setFilter] = useState("all"),
+    [selected, setSelected] = useState(initialQuery.get("order")||""),
+    [filter, setFilter] = useState(initialQuery.get("status")||"all"),
     [q, setQ] = useState(""),
     [page, setPage] = useState(1),
     [from, setFrom] = useState(""),
     [to, setTo] = useState("");
+  const search=useDebounced(q);
   const query = new URLSearchParams({
     status: filter,
-    q,
+    q:search,
     page: String(page),
     ...(from ? { from } : {}),
     ...(to ? { to } : {}),
@@ -1439,12 +1385,16 @@ function Orders({ sid }: { sid: string }) {
       >
         {[
           ["all", "Semua"],
+          ["pending", "Menunggu konfirmasi"],
           ["unpaid", "Belum dibayar"],
           ["paid", "Dibayar"],
+          ["to_fulfill", "Perlu diproses"],
           ["packing", "Dikemas"],
           ["shipped", "Dikirim"],
           ["pickup_ready", "Siap diambil"],
           ["completed", "Selesai"],
+          ["canceled","Batal"],
+          ["expired","Kedaluwarsa"],
         ].map(([key, label]) => (
           <button
             key={key}
@@ -1459,8 +1409,9 @@ function Orders({ sid }: { sid: string }) {
           </button>
         ))}
       </div>
-      <div className="live-order-list seller-order-list">
-        {value?.orders.map((order) => (
+      {loading&&<p className="sc-loading" aria-busy="true">Memuat pesanan…</p>}
+      <div className="live-order-list seller-order-list" aria-busy={loading}>
+        {!loading && value?.orders.map((order) => (
           <button
             key={order.id}
             className="seller-order-card"
@@ -1478,8 +1429,9 @@ function Orders({ sid }: { sid: string }) {
                   {order.customer_name}
                 </span>
                 <span className="seller-order-status">
-                  {label(order.payment_status)} ·{" "}
-                  {label(order.fulfillment_status)}
+                  {["canceled", "expired"].includes(order.order_status)
+                    ? label(order.order_status)
+                    : `${label(order.payment_status)} · ${label(order.fulfillment_status)}`}
                 </span>
               </span>
               <span className="seller-order-total">
@@ -1490,7 +1442,7 @@ function Orders({ sid }: { sid: string }) {
           </button>
         ))}
       </div>
-      {value && !loading && !value.orders.length && (
+      {value && !loading && !error && !value.orders.length && (
         <div className="seller-empty" role="status">
           <span className="seller-empty-icon">
             <Icon name="orders" size={25} />
@@ -1625,15 +1577,10 @@ function OrderDetail({
               <p>
                 Total <strong>{rupiah(o.total_idr)}</strong>
               </p>
-              <h2>Riwayat</h2>
-              {data.value?.timeline.map((t, i) => (
-                <p key={i}>
-                  {label(t.action)}
-                  <small>
-                    {new Date(t.created_at).toLocaleString("id-ID")}
-                  </small>
-                </p>
-              ))}
+              <h2>Riwayat pesanan</h2>
+              <ol className="sc-order-timeline">{data.value?.timeline.map((t, i) => (
+                <li key={i}><strong>{label(t.action)}</strong><small>{new Date(t.created_at).toLocaleString("id-ID")}</small></li>
+              ))}</ol>
             </section>
             <section className="work-section">
               <h2>Pelanggan</h2>
@@ -1728,10 +1675,12 @@ function StoreSettings({
   sid,
   store,
   refresh,
+  design,
 }: {
   sid: string;
   store: Store;
   refresh: () => void;
+  design:boolean;
 }) {
   const navigate = useNavigate();
   const [qrisKey, setQrisKey] = useState<string | null | undefined>(undefined);
@@ -1739,15 +1688,19 @@ function StoreSettings({
     [error, setError] = useState(""),
     [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false);
-  const { value, error: loadError } = useData<{ settings: Settings }>(
+  const [confirmPause, setConfirmPause] = useState(false);
+  const { value, error: loadError, loading } = useData<{ settings: Settings }>(
     `/api/merchant/stores/${sid}/settings`,
     rev,
   );
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (busy) return;
     setBusy(true);
+    setError("");setMessage("");
     const f = new FormData(e.currentTarget);
     const c = { ...value?.settings };
+    try {
     for (const key of [
       "contact_phone",
       "pickup_address",
@@ -1763,12 +1716,14 @@ function StoreSettings({
       pickup_enabled: f.has("pickup_enabled"),
       delivery_enabled: f.has("delivery_enabled"),
       hero_image_url: f.get("hero_image_url") || null,
+      theme_key: f.get("theme_key"),
+      theme_options: JSON.parse(String(f.get("theme_options"))),
+      banners: JSON.parse(String(f.get("banners") || "[]")),
       logo_url: f.get("logo_url") || null,
       qris_media_key:
         qrisKey === undefined ? value?.settings.qris_media_key : qrisKey,
       low_stock_threshold: Number(f.get("low_stock_threshold")),
     });
-    try {
       Object.assign(c, {
         store_name: f.get("store_name"),
         store_description: f.get("store_description"),
@@ -1776,6 +1731,7 @@ function StoreSettings({
       await api(`/api/merchant/stores/${sid}/settings`, "PUT", c);
       refresh();
       setMessage("Pengaturan disimpan.");
+      setQrisKey(undefined);
       setRev((r) => r + 1);
     } catch (e) {
       setError((e as Error).message);
@@ -1821,20 +1777,24 @@ function StoreSettings({
     }
   }
   async function publish() {
+    if (busy) return;
     setBusy(true);
+    setError("");
+    setMessage("");
     try {
       await api(`/api/merchant/stores/${sid}/publish`, "POST", {
         publish: store.status !== "published",
       });
       refresh();
       setMessage("Status toko diperbarui.");
+      setConfirmPause(false);
     } catch (e) {
       if (
         e instanceof APIError &&
         e.status === 423 &&
         !/dinonaktifkan/.test(e.message)
       )
-        navigate("/app/billing?reason=publish");
+        navigate(sellerPath("/app/billing?reason=publish"));
       else setError((e as Error).message);
     } finally {
       setBusy(false);
@@ -1844,25 +1804,25 @@ function StoreSettings({
     <div className="merchant-settings-page">
       <div className="workspace-heading">
         <div>
-          <h1>Tampilan & pengaturan</h1>
+          <h1>{design?"Desain toko":"Pengaturan toko"}</h1>
           <p className="seller-status-line">
             <Icon name="info" size={15} /> Status toko:{" "}
             <strong>{label(store.status)}</strong>
           </p>
         </div>
-        <button
+        {!design&&<button
           className="button button-dark"
           disabled={busy}
-          onClick={publish}
+          onClick={() => store.status === "published" ? setConfirmPause(true) : void publish()}
         >
           <Icon
             name={store.status === "published" ? "close" : "check"}
             size={17}
           />
           {store.status === "published" ? "Jeda toko" : "Terbitkan toko"}
-        </button>
+        </button>}
       </div>
-      <section className="work-section seller-settings-card seller-link-card">
+      {!design&&<section className="work-section seller-settings-card seller-link-card">
         <div className="seller-card-title">
           <Icon name="globe" size={20} />
           <div>
@@ -1884,8 +1844,7 @@ function StoreSettings({
         <details className="seller-domain-option">
           <summary>Gunakan alamat toko yang lebih singkat</summary>
           <p>
-            Alamat alternatif:{" "}
-            <strong>{store.slug}.nalaro.store</strong>
+            Alamat alternatif: <strong>{store.slug}.nalaro.store</strong>
           </p>
           <button
             type="button"
@@ -1896,14 +1855,25 @@ function StoreSettings({
             <Icon name="globe" size={16} /> Periksa ketersediaan alamat
           </button>
         </details>
-      </section>
-      <Notice error={loadError || error} />
+      </section>}
+      <Notice error={loadError || (!confirmPause ? error : "")} />
+      {loading && <p className="seller-loading" role="status" aria-busy="true">Memuat pengaturan toko…</p>}
+      {confirmPause && (
+        <AdminModal title="Jeda toko?" busy={busy} close={() => { setConfirmPause(false); setError(""); }}>
+          <p>Katalog tidak dapat diakses pelanggan selama toko dijeda. Pesanan lama tetap dapat dikelola dari Seller Center.</p>
+          {error && <p className="live-error" role="alert">{error}</p>}
+          <div className="admin-dialog-actions">
+            <button type="button" className="button" onClick={() => setConfirmPause(false)} disabled={busy}>Batal</button>
+            <button type="button" className="button button-dark" onClick={publish} disabled={busy}>{busy ? "Menjeda…" : "Jeda toko"}</button>
+          </div>
+        </AdminModal>
+      )}
       {message && (
         <p className="notice" role="status">
           {message}
         </p>
       )}
-      {value && (
+      {value && !design && store.status!=="published" && (
         <section className="work-section seller-settings-card seller-readiness-card">
           <div className="seller-card-title">
             <Icon name="check" size={20} />
@@ -1913,7 +1883,7 @@ function StoreSettings({
             </div>
           </div>
           <div className="seller-readiness-list">
-            <Link to="/app/products" className="seller-readiness-item">
+            <Link to={sellerPath("/app/products")} className="seller-readiness-item">
               <Icon name="box" size={19} />
               <span>Tambahkan produk dan stok</span>
               <Icon name="chevron-right" size={17} />
@@ -1976,27 +1946,35 @@ function StoreSettings({
           <div className="seller-card-actions">
             <Link
               className="seller-inline-button"
-              to={"/preview/" + sid}
+              to={sellerPath("/preview/" + sid)}
               target="_blank"
               rel="noopener noreferrer"
             >
               <Icon name="eye" size={17} /> Pratinjau toko
             </Link>
-            <Link className="seller-inline-button" to="/app/billing">
+            <Link className="seller-inline-button" to={sellerPath("/app/billing")}>
               <Icon name="credit-card" size={17} /> Lihat langganan
             </Link>
           </div>
         </section>
       )}
-      {value && (
+      {value && !loading && !loadError && (
         <form
           className="live-form live-editor seller-settings-form"
           key={rev}
           onSubmit={save}
+          onInvalidCapture={e=>{const target=e.target as HTMLElement;const group=target.closest("[data-settings-view]")?.getAttribute("data-settings-view");if(group&&group!==(design?"design":"settings")) navigate(sellerPath("/app/"+group))}}
         >
-          <h2>
-            <Icon name="box" size={20} /> Identitas toko
-          </h2>
+          <div className="sc-settings-group" data-settings-view="design" hidden={!design}>
+          <ThemePicker sid={sid} settings={value.settings}/>
+          <h2><Icon name="eye" size={20}/> Etalase & banner</h2>
+          <label>Judul etalase<input name="hero_title" defaultValue={value.settings.hero_title}/></label>
+          <label>Link foto etalase<input name="hero_image_url" defaultValue={value.settings.hero_image_url||""}/></label>
+          <BannerEditor initial={value.settings.banners ?? []} sid={sid}/>
+          <label>Link gambar logo<input name="logo_url" defaultValue={value.settings.logo_url||""}/></label>
+          </div>
+          <div className="sc-settings-group" data-settings-view="settings" hidden={design}>
+          <h2><Icon name="box" size={20} /> Identitas toko</h2>
           <label>
             Nama toko
             <input
@@ -2014,32 +1992,6 @@ function StoreSettings({
               rows={3}
               maxLength={10000}
               defaultValue={store.description}
-            />
-          </label>
-          <label>
-            Judul etalase
-            <input name="hero_title" defaultValue={value.settings.hero_title} />
-          </label>
-          <label>
-            Warna utama
-            <input
-              name="accent"
-              type="color"
-              defaultValue={value.settings.accent}
-            />
-          </label>
-          <label>
-            Link foto etalase
-            <input
-              name="hero_image_url"
-              defaultValue={value.settings.hero_image_url || ""}
-            />
-          </label>
-          <label>
-            Link gambar logo
-            <input
-              name="logo_url"
-              defaultValue={value.settings.logo_url || ""}
             />
           </label>
           <label>
@@ -2150,6 +2102,7 @@ function StoreSettings({
               defaultValue={value.settings.low_stock_threshold}
             />
           </label>
+          </div>
           <button
             className="button button-dark seller-save-settings"
             disabled={busy}
@@ -2162,7 +2115,12 @@ function StoreSettings({
   );
 }
 function Inventory({ sid }: { sid: string }) {
-  const { value, error } = useData<{
+  const [view,setView]=useState("stock"),[q,setQ]=useState(""),[page,setPage]=useState(1);
+  const search=useDebounced(q);
+  const query=new URLSearchParams({view,q:search,page:String(page)});
+  const { value, error, loading } = useData<{
+    stock?:{id:string;name:string;option_label:string;sku:string;stock_qty:number;reserved_qty:number;available_stock:number;low_stock_threshold:number}[];
+    hasMore:boolean;
     movements: {
       id: string;
       name: string;
@@ -2171,25 +2129,42 @@ function Inventory({ sid }: { sid: string }) {
       quantity_delta: number;
       created_at: string;
     }[];
-  }>(`/api/merchant/stores/${sid}/inventory`);
+  }>(`/api/merchant/stores/${sid}/inventory?${query}`);
   return (
     <>
       <div className="seller-page-heading">
         <div>
-          <h1>Riwayat stok</h1>
-          <p>Setiap perubahan stok tercatat, mulai dari stok awal hingga penjualan.</p>
+          <h1>Inventaris</h1>
+          <p>
+            Pantau persediaan, alokasi pesanan, dan riwayat perubahan.
+          </p>
         </div>
       </div>
+      <div className="work-tabbar sc-stock-tabs">
+        <button className={view==="stock"?"active":""} aria-pressed={view==="stock"} onClick={()=>{setView("stock");setPage(1)}}>Persediaan</button>
+        <button className={view==="history"?"active":""} aria-pressed={view==="history"} onClick={()=>{setView("history");setPage(1)}}>Riwayat stok</button>
+      </div>
+      <div className="sc-filter-panel"><label className="seller-search">Cari produk atau SKU<input type="search" value={q} onChange={e=>{setQ(e.target.value);setPage(1)}} placeholder="Nama, SKU, atau varian"/></label><Link className="seller-inline-button" to={sellerPath("/app/products")}>Kelola stok produk <Icon name="arrow-up-right" size={16}/></Link></div>
       <Notice error={error} />
-      {value && !value.movements.length ? (
+      {view==="stock"?<section className="work-section sc-stock-list">
+        <div className="sc-stock-head"><span>Produk / SKU</span><span>Total</span><span>Dipesan</span><span>Tersedia</span></div>
+        {value?.stock?.map(v=><article key={v.id}><div><strong>{v.name}</strong><small>{v.option_label} · {v.sku}</small></div><span><small>Total</small>{v.stock_qty}</span><span><small>Dipesan</small>{v.reserved_qty}</span><span className={Number(v.available_stock)<=Number(v.low_stock_threshold)?"sc-stock-low":""}><small>Tersedia</small>{v.available_stock}</span></article>)}
+        {loading&&<p className="sc-loading" aria-busy="true">Memuat persediaan…</p>}
+        {value&&!value.stock?.length&&<p className="sc-empty-note">{q?"Produk tidak ditemukan.":"Belum ada persediaan."}</p>}
+      </section>:value && !value.movements?.length ? (
         <section className="work-section seller-empty-state">
           <Icon name="box" size={25} />
           <strong>Belum ada riwayat stok</strong>
-          <p>Perubahan stok akan muncul di sini setelah kamu mengelola produk.</p>
+          <p>
+            Perubahan stok akan muncul di sini setelah kamu mengelola produk.
+          </p>
         </section>
       ) : (
-        <section className="work-section seller-inventory-panel" aria-label="Daftar perubahan stok">
-          {value?.movements.map((m) => (
+        <section
+          className="work-section seller-inventory-panel"
+          aria-label="Daftar perubahan stok"
+        >
+          {value?.movements?.map((m) => (
             <article className="seller-inventory-row" key={m.id}>
               <div className="seller-inventory-product">
                 <strong>{m.name}</strong>
@@ -2199,14 +2174,23 @@ function Inventory({ sid }: { sid: string }) {
                 <span>{label(m.kind)}</span>
                 <small>{new Date(m.created_at).toLocaleString("id-ID")}</small>
               </div>
-              <strong className={`seller-stock-delta ${m.quantity_delta >= 0 ? "positive" : "negative"}`} aria-label={`Perubahan stok ${m.quantity_delta}`}>
-                {m.quantity_delta > 0 ? "+" : ""}{m.quantity_delta}
+              <strong
+                className={`seller-stock-delta ${m.quantity_delta >= 0 ? "positive" : "negative"}`}
+                aria-label={`Perubahan stok ${m.quantity_delta}`}
+              >
+                {m.quantity_delta > 0 ? "+" : ""}
+                {m.quantity_delta}
               </strong>
             </article>
           ))}
-          {!value && <p className="seller-list-loading" aria-busy="true">Memuat riwayat stok…</p>}
+          {!value && (
+            <p className="seller-list-loading" aria-busy="true">
+              Memuat riwayat stok…
+            </p>
+          )}
         </section>
       )}
+      {(page>1||value?.hasMore)&&<PageBar page={page} hasMore={value?.hasMore} loading={loading} onChange={setPage}/>}
     </>
   );
 }
@@ -2270,6 +2254,14 @@ function Billing({ sid }: { sid: string }) {
       setBusy(false);
     }
   }
+  if (!data.value || data.error) {
+    return <div className="seller-billing-page">
+      <div className="seller-page-intro"><h1>Langganan toko</h1></div>
+      <Notice error={data.error} />
+      {data.loading ? <p className="seller-loading" role="status" aria-busy="true">Memuat langganan toko…</p>
+        : <button className="button button-dark" onClick={() => setRev(r => r + 1)}>Coba lagi</button>}
+    </div>;
+  }
   return (
     <div className="seller-billing-page">
       <div className="seller-page-intro">
@@ -2293,7 +2285,7 @@ function Billing({ sid }: { sid: string }) {
             Pengaturan tokomu sudah tersimpan. Pilih paket, selesaikan
             pembayaran, lalu kembali ke pengaturan untuk menerbitkan toko.
           </p>
-          <Link to="/app/settings">Kembali ke pengaturan</Link>
+          <Link to={sellerPath("/app/settings")}>Kembali ke pengaturan</Link>
         </div>
       )}
       {message && (
@@ -2414,6 +2406,8 @@ function Billing({ sid }: { sid: string }) {
               </article>
             ))}
           </div>
+        ) : plans.error ? (
+          <p>Daftar paket belum dapat dimuat. Muat ulang halaman untuk mencoba lagi.</p>
         ) : plans.value ? (
           <div className="seller-inline-empty">
             <Icon name="clock" size={20} />
@@ -2493,8 +2487,10 @@ function Billing({ sid }: { sid: string }) {
           <div className="seller-usage-list">
             {data.value.usage.map((usage, index) => (
               <div className="seller-usage-row" key={index}>
-                <span>{label(usage.feature_code)}</span>
-                <strong>{usage.value}</strong>
+                <span>{usage.feature_code === "media_bytes" ? "Unggahan gambar" : label(usage.feature_code)}</span>
+                <strong>{usage.feature_code === "media_bytes"
+                  ? new Intl.NumberFormat("id-ID", { maximumFractionDigits: 2 }).format(Number(usage.value) / 1000000) + " MB"
+                  : new Intl.NumberFormat("id-ID").format(Number(usage.value))}</strong>
               </div>
             ))}
           </div>
@@ -2555,4 +2551,3 @@ function Billing({ sid }: { sid: string }) {
     </div>
   );
 }
-

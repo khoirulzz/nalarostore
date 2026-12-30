@@ -8,6 +8,7 @@
   // Pages owns the frontend. These routes share its public origin.
   "routes": [
     { "pattern": "nalaro.store/api/*", "zone_name": "nalaro.store" },
+    { "pattern": "nalaro.store/health*", "zone_name": "nalaro.store" },
     { "pattern": "nalaro.store/s/*", "zone_name": "nalaro.store" },
     // Redirect legacy/www documents while keeping API requests same-origin.
     { "pattern": "store.nalaro.digital/*", "zone_name": "nalaro.digital" },

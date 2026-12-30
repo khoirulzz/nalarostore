@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   accentForeground,
   addToCart,
+  directCheckoutSelection,
   filterCatalog,
   orderProgress,
   readCart,
@@ -136,4 +137,44 @@ it("keeps merchant accent foreground readable on light and dark colors", () => {
   expect(accentForeground("#ffffff")).toBe("#151515");
   expect(accentForeground("#000000")).toBe("#fff");
   expect(accentForeground("#f6ed00")).toBe("#151515");
+});
+
+it("preserves admin context only on links inside the same preview", async () => {
+  const { previewDestination } = await import("../src/live/storefront/navigation");
+  expect(previewDestination("/preview/store-a/catalog?q=batik", "/preview/store-a/", "?adminStore=store-a")).toBe("/preview/store-a/catalog?q=batik&adminStore=store-a");
+  expect(previewDestination("/preview/store-a/product/kemeja", "/preview/store-a/catalog", "?adminStore=store-a&q=batik")).toBe("/preview/store-a/product/kemeja?adminStore=store-a");
+  expect(previewDestination("/preview/store-b/cart", "/preview/store-a/", "?adminStore=store-a")).toBe("/preview/store-b/cart");
+  expect(previewDestination("/preview/store-a/catalog", "/preview/store-a/", "?adminStore=store-b")).toBe("/preview/store-a/catalog");
+  expect(previewDestination("https://elsewhere.example/preview/store-a/cart", "/preview/store-a/", "?adminStore=store-a")).toBe("https://elsewhere.example/preview/store-a/cart");
+  expect(previewDestination("/preview/store-a/catalog", "/preview/store-a/", "")).toBe("/preview/store-a/catalog");
+});
+
+it("checkout phone validation rejects punctuation-only and letters in both client and API", async () => {
+  const { isCheckoutPhone } = await import("../shared/checkout-contact");
+  const { checkoutSchema } = await import("../worker/lib/commerce");
+  const order = {
+    idempotency_key: "123e4567-e89b-42d3-a456-426614174000",
+    items: [{ variant_id: "123e4567-e89b-42d3-a456-426614174001", quantity: 1, expected_unit_price: 100000 }],
+    expected_total: 100000,
+    customer_name: "Pembeli Contoh",
+    contact_email: "",
+    address: "",
+    shipping_method: "pickup",
+  };
+  for (const phone of ["08123456789", "+62 (812) 3456-789", " 08123456789 "]) {
+    expect(isCheckoutPhone(phone)).toBe(true);
+    expect(checkoutSchema.safeParse({ ...order, contact_phone: phone }).success).toBe(true);
+  }
+  for (const phone of ["abcdefgh", "--------", "123----", "81234567+9", "1234567890123456"]) {
+    expect(isCheckoutPhone(phone)).toBe(false);
+    expect(checkoutSchema.safeParse({ ...order, contact_phone: phone }).success).toBe(false);
+  }
+});
+
+it("parses buy-now intent separately from cart and rejects malformed selection", () => {
+  expect(directCheckoutSelection("?buy=sku-one&qty=3")).toEqual({ requested: true, line: { variant_id: "sku-one", quantity: 3 } });
+  expect(directCheckoutSelection("?q=kemeja")).toEqual({ requested: false, line: null });
+  for (const query of ["?buy=sku-one", "?qty=4", "?buy=sku-one&qty=0", "?buy=sku-one&qty=100", "?buy=sku-one&qty=1&qty=2", "?buy=sku-one&qty=1e1", "?buy=sku/one&qty=1"]) {
+    expect(directCheckoutSelection(query)).toEqual({ requested: true, line: null });
+  }
 });

@@ -336,7 +336,7 @@ export async function billingRoutes(
   if (path === "/api/admin/outbox" && request.method === "GET")
     return json({
       events: await db.query(
-        "SELECT id,store_id,topic,status,attempts,next_attempt_at,created_at FROM outbox_events WHERE status<>'sent' ORDER BY created_at DESC LIMIT 100",
+        "SELECT e.id,e.store_id,e.topic,e.status,e.attempts,e.next_attempt_at,e.created_at,s.name AS store_name FROM outbox_events e LEFT JOIN stores s ON s.id=e.store_id WHERE e.status<>'sent' ORDER BY CASE WHEN e.status='failed' THEN 0 ELSE 1 END,e.created_at DESC LIMIT 100",
       ),
     });
   const retry = path.match(/^\/api\/admin\/outbox\/([a-f0-9-]{36})\/retry$/);
@@ -442,11 +442,16 @@ export async function billingRoutes(
         FROM stores s JOIN merchants m ON m.id=s.merchant_id JOIN users u ON u.id=m.owner_user_id ORDER BY s.created_at DESC`,
       ),
       invoices: await db.query(
-        `SELECT i.*,s.store_id FROM subscription_invoices i JOIN store_subscriptions s ON s.id=i.subscription_id ORDER BY i.issued_at DESC LIMIT 200`,
+        `SELECT i.*,s.store_id FROM subscription_invoices i JOIN store_subscriptions s ON s.id=i.subscription_id ORDER BY CASE WHEN i.status IN ('unpaid','overdue') THEN 0 ELSE 1 END,i.issued_at DESC LIMIT 200`,
       ),
       outbox: await db.query(
         "SELECT status,count(*)::int AS count FROM outbox_events GROUP BY status",
       ),
+      counts: (
+        await db.query(
+          "SELECT (SELECT count(*)::int FROM subscription_invoices WHERE status IN ('unpaid','overdue')) AS unpaid,(SELECT count(*)::int FROM custom_project_leads WHERE status IN ('new','reviewing')) AS leads",
+        )
+      )[0],
     });
   if (path === "/api/admin/plans" && request.method === "GET")
     return json({
@@ -614,7 +619,7 @@ export async function billingRoutes(
   if (path === "/api/admin/leads" && request.method === "GET")
     return json({
       leads: await db.query(
-        "SELECT * FROM custom_project_leads ORDER BY created_at DESC LIMIT 200",
+        "SELECT * FROM custom_project_leads ORDER BY CASE WHEN status IN ('new','reviewing') THEN 0 ELSE 1 END,created_at DESC LIMIT 200",
       ),
     });
   const lead = path.match(/^\/api\/admin\/leads\/([a-f0-9-]{36})$/);

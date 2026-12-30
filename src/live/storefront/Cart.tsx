@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { Link } from "./navigation";
 import { Icon } from "../../components/Icon";
 import { MediaImage } from "../../components/MediaImage";
 import { rupiah, type Product, type Variant } from "../api";
@@ -25,6 +25,8 @@ export function StoreCart({
   remove: (id: string) => void;
   removeMissing: () => void;
 }) {
+  const stockChanged = items.some((i) => i.quantity > available(i.variant));
+  const canCheckout = !missing && !stockChanged;
   const count = items.reduce((n, i) => n + i.quantity, 0),
     subtotal = items.reduce((n, i) => n + i.price * i.quantity, 0);
   return (
@@ -111,9 +113,7 @@ export function StoreCart({
                 <b>{rupiah(subtotal)}</b>
               </div>
               <p>Ongkos kirim ditampilkan sebelum pesanan dibuat.</p>
-              <Link className="pdp-add" to={base + "/checkout"}>
-                Lanjut ke checkout <Icon name="arrow-right" />
-              </Link>
+              <CheckoutAction base={base} allowed={canCheckout} />
               <Link className="sf-cart-continue" to={base + "/catalog"}>
                 Lanjut belanja
               </Link>
@@ -124,9 +124,7 @@ export function StoreCart({
               <span>Subtotal</span>
               <strong>{rupiah(subtotal)}</strong>
             </div>
-            <Link className="pdp-add" to={base + "/checkout"}>
-              Lanjut ke checkout <Icon name="arrow-right" size={17} />
-            </Link>
+            <CheckoutAction base={base} allowed={canCheckout} />
           </div>
         </>
       ) : (
@@ -135,5 +133,17 @@ export function StoreCart({
         </EmptyState>
       )}
     </section>
+  );
+}
+
+function CheckoutAction({ base, allowed }: { base: string; allowed: boolean }) {
+  return allowed ? (
+    <Link className="pdp-add" to={base + "/checkout"}>
+      Lanjut ke checkout <Icon name="arrow-right" size={17} />
+    </Link>
+  ) : (
+    <button type="button" className="pdp-add" disabled title="Perbarui stok atau hapus produk yang tidak tersedia.">
+      Perbarui keranjang
+    </button>
   );
 }

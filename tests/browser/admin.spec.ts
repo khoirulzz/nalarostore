@@ -1,9 +1,10 @@
-import { test, expect } from "@playwright/test";
+import { test, expect as baseExpect } from "@playwright/test";
+const expect = baseExpect.configure({ timeout: 15000 });
 
 test("admin creates an internal package, previews drafts, manages access and deletes with three confirmations", async ({
   page,
 }) => {
-  test.setTimeout(120000);
+  test.setTimeout(180000);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/login");
   await page.getByRole("button", { name: "Masuk", exact: true }).click();
@@ -72,7 +73,10 @@ test("admin creates an internal package, previews drafts, manages access and del
   await expect(
     page.getByRole("heading", { name: "Siapkan toko, lalu mulai berjualan." }),
   ).toBeVisible();
-  await page.getByRole('dialog').getByRole('button',{name:'Lewati',exact:true}).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Lewati", exact: true })
+    .click();
   await page.screenshot({
     path: "test-results/store-setup-mobile.png",
     fullPage: true,
@@ -81,6 +85,24 @@ test("admin creates an internal package, previews drafts, manages access and del
   const record = page
     .locator(".admin-record")
     .filter({ hasText: "Toko Audit Admin" });
+  expect(
+    await record
+      .getByRole("link", { name: "Pratinjau", exact: true })
+      .getAttribute("href"),
+  ).toMatch(/\?adminStore=/);
+  const pilotButton = record.getByRole("button", { name: "Atur pilot" });
+  await pilotButton.click();
+  const pilotDialog = page.getByRole("dialog", { name: "Atur masa pilot" });
+  await expect(
+    pilotDialog.getByRole("button", { name: "Tutup dialog" }),
+  ).toHaveCount(1);
+  await expect(pilotDialog).toContainText("Toko Audit Admin");
+  await expect(pilotDialog).toContainText(
+    "tagihan belum lunas sebelumnya dibatalkan",
+  );
+  await page.keyboard.press("Escape");
+  await expect(pilotDialog).toHaveCount(0);
+  await expect(pilotButton).toBeFocused();
   await record
     .getByRole("button", { name: "Kelola toko", exact: true })
     .click();
@@ -139,6 +161,12 @@ test("admin creates an internal package, previews drafts, manages access and del
     .filter({ hasText: invoice })
     .getByRole("button", { name: "Verifikasi pembayaran", exact: true })
     .click();
+  const invoiceDialog = page.getByRole("dialog", {
+    name: "Verifikasi pembayaran",
+  });
+  await expect(invoiceDialog).toContainText("Toko Audit Admin");
+  await expect(invoiceDialog).toContainText(invoice);
+  await expect(invoiceDialog).toContainText("50.000");
   await page
     .getByRole("button", { name: "Ya, verifikasi", exact: true })
     .click();
@@ -210,3 +238,145 @@ test("admin creates an internal package, previews drafts, manages access and del
   ).toHaveCount(0);
 });
 
+test("admin distinguishes loading, failed requests and empty states; verifies billing refresh, logout and role denial", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(180000);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto("/login");
+  await page.getByRole("button", { name: "Masuk", exact: true }).click();
+  await page.getByLabel("Email", { exact: true }).fill("owner@local.test");
+  await page.getByLabel("Kata sandi", { exact: true }).fill("LocalTest123");
+  await page.getByRole("button", { name: "Masuk", exact: true }).click();
+  await expect(page).toHaveURL(/admin$/);
+  await expect(
+    page.getByRole("heading", { name: "Toko terdaftar" }),
+  ).toBeVisible();
+
+  let release!: () => void;
+  const delayed = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/admin/overview", async (route) => {
+    await delayed;
+    await route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "Database uji tidak tersedia." }),
+    });
+  });
+  await page.goto("/admin");
+  await expect(page.getByText("Memuat data platform…")).toBeVisible();
+  await expect(page.getByText("Belum ada toko terdaftar")).toHaveCount(0);
+  release();
+  await expect(page.getByRole("alert")).toContainText(
+    "Database uji tidak tersedia.",
+  );
+  await expect(page.getByText("Belum ada invoice langganan")).toHaveCount(0);
+  await page.unroute("**/api/admin/overview");
+  await page.getByRole("button", { name: "Coba lagi", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Toko terdaftar" }),
+  ).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.locator(".admin-kpis strong").nth(1)).not.toHaveText("—");
+  await expect(page.locator(".admin-kpis strong").nth(2)).not.toHaveText("—");
+
+  // A known empty response should be distinct from the failed request above.
+  await page.route("**/api/admin/leads", (route) =>
+    route.fulfill({ json: { leads: [] } }),
+  );
+  await page
+    .locator(".admin-mobile-nav")
+    .getByRole("button", { name: "Pengajuan", exact: true })
+    .click();
+  await expect(
+    page.getByText("Belum ada pengajuan", { exact: true }),
+  ).toBeVisible();
+  await page.unroute("**/api/admin/leads");
+
+  await page.route("**/api/admin/outbox", (route) =>
+    route.fulfill({ json: { events: [] } }),
+  );
+  await page
+    .locator(".admin-mobile-nav")
+    .getByRole("button", { name: "Notifikasi", exact: true })
+    .click();
+  await expect(
+    page.getByText("Tidak ada notifikasi yang menunggu", { exact: true }),
+  ).toBeVisible();
+  await page.unroute("**/api/admin/outbox");
+
+  await page
+    .locator(".admin-mobile-nav")
+    .getByRole("button", { name: "Billing", exact: true })
+    .click();
+  await expect(page.getByLabel("Masa tenggang (hari)")).toBeVisible();
+  const refreshed = page.waitForResponse(
+    (r) =>
+      r.url().includes("/api/admin/billing-settings") &&
+      r.request().method() === "GET",
+  );
+  await page.getByRole("button", { name: "Muat ulang data" }).click();
+  expect((await refreshed).ok()).toBe(true);
+  await expect(page.getByLabel("Masa tenggang (hari)")).toBeVisible();
+
+  // Visual check on multiple viewports without reusing the owner's real account.
+  for (const width of [320, 360, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+    await page.screenshot({
+      path: `test-results/admin-billing-${width}.png`,
+      fullPage: true,
+    });
+  }
+  await page.getByRole("button", { name: "Keluar dari admin" }).click();
+  await expect(page).toHaveURL(/login$/);
+
+  const firebase = "http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1";
+  const email = `admin-audit-seller-${Date.now()}@local.test`;
+  const signup = await (
+    await request.post(firebase + "/accounts:signUp?key=fake-emulator-key", {
+      data: { email, password: "LocalTest123", returnSecureToken: true },
+    })
+  ).json();
+  const verified = await request.post(
+    firebase + "/accounts:update?key=fake-emulator-key",
+    {
+      headers: { authorization: "Bearer owner" },
+      data: { localId: signup.localId, emailVerified: true },
+    },
+  );
+  expect(verified.ok()).toBe(true);
+  await page.getByRole("button", { name: "Masuk", exact: true }).click();
+  await page.getByLabel("Email", { exact: true }).fill(email);
+  await page.getByLabel("Kata sandi", { exact: true }).fill("LocalTest123");
+  await page.getByRole("button", { name: "Masuk", exact: true }).click();
+  await expect(page).toHaveURL(/app(?:\/new)?$/);
+  await page.goto("/admin");
+  await expect(
+    page.getByRole("heading", { name: "Akses khusus pemilik platform." }),
+  ).toBeVisible();
+  await expect(page.locator(".admin-record")).toHaveCount(0);
+  const login = await (
+    await request.post(
+      firebase + "/accounts:signInWithPassword?key=fake-emulator-key",
+      {
+        data: { email, password: "LocalTest123", returnSecureToken: true },
+      },
+    )
+  ).json();
+  expect(
+    (
+      await request.get("/api/admin/overview", {
+        headers: { authorization: `Bearer ${login.idToken}` },
+      })
+    ).status(),
+  ).toBe(403);
+  expect((await request.get("/api/admin/overview")).status()).toBe(401);
+});

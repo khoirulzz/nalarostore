@@ -1,6 +1,18 @@
 import { readFile, readdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { databaseClient, loadLocalEnv } from "./env";
+// Existing production deployments may have hashed a CRLF Windows checkout.
+// Only line-ending equivalents are accepted; SQL edits still fail closed.
+export function migrationChecksum(sql: string) {
+  return createHash("sha256").update(sql.replace(/\r\n/g, "\n")).digest("hex");
+}
+export function matchesMigrationChecksum(sql: string, recorded: string) {
+  const lf = sql.replace(/\r\n/g, "\n");
+  const hash = (source: string) => createHash("sha256").update(source).digest("hex");
+  return [sql, lf, lf.replace(/\n/g, "\r\n")].some(
+    (source) => hash(source) === recorded,
+  );
+}
 export async function migrationClient() {
   loadLocalEnv();
   return databaseClient();
@@ -21,14 +33,14 @@ export async function migrate() {
         new URL("../db/" + name, import.meta.url),
         "utf8",
       );
-      const checksum = createHash("sha256").update(sql).digest("hex");
+      const checksum = migrationChecksum(sql);
       const existing = (
         await db.query("SELECT checksum FROM schema_migrations WHERE name=$1", [
           name,
         ])
       ).rows[0];
       if (existing) {
-        if (existing.checksum !== checksum)
+        if (!matchesMigrationChecksum(sql, existing.checksum))
           throw Error("Migration changed after application: " + name);
         continue;
       }
