@@ -3,6 +3,7 @@ import { Icon } from "../components/Icon";
 import { MAX_SKUS, MAX_VARIANT_GROUPS, combinationKey, combinationLabel, combinationPhoto, type VariantGroup } from "../../shared/variants";
 import { type Product, type Variant } from "./api";
 import "./variant-builder.css";
+import { SellerImageField } from "./SellerImageField";
 
 export type DraftSku = Variant & { option_ids: string[]; originalStock?: number; excluded?: boolean };
 export type VariantDraft = { groups: VariantGroup[]; rows: DraftSku[] };
@@ -162,15 +163,6 @@ export function VariantBuilder({
   function updateRow(key: string, patch: Partial<DraftSku>) {
     change({ groups, rows: rows.map(row => combinationKey(row.option_ids) === key ? { ...row, ...patch } : row) });
   }
-  async function updatePhoto(file: File | undefined, apply: (url: string) => void) {
-    if (!file) return;
-    try {
-      apply(await upload(file));
-      setMessage("");
-    } catch (error) {
-      setMessage((error as Error).message);
-    }
-  }
   function applyBulk() {
     const amount = Number(bulkValue);
     if (bulkField === "stock_qty" && (!bulkValue || !Number.isInteger(amount) || amount < 0 || amount > 100000 ||
@@ -220,10 +212,7 @@ export function VariantBuilder({
                   <summary>{option.label}</summary>
                   <div className="vb-option">
                     <label>Nama pilihan<input value={option.label} maxLength={160} onChange={event => modifyGroup(group.id, current => ({ ...current, options: current.options.map(item => item.id === option.id ? { ...item, label: event.target.value } : item) }))} /></label>
-                    <label>URL foto pilihan<input value={option.image_url ?? ""} onChange={event => modifyGroup(group.id, current => ({ ...current, options: current.options.map(item => item.id === option.id ? { ...item, image_url: event.target.value || null } : item) }))} /></label>
-                    <label>Unggah foto pilihan<input type="file" accept="image/png,image/jpeg,image/webp" onChange={event => void updatePhoto(event.target.files?.[0], url => modifyGroup(group.id, current => ({
-                      ...current, options: current.options.map(item => item.id === option.id ? {...item,image_url:url} : item),
-                    })))} /></label>
+                    <SellerImageField label="Unggah foto pilihan" value={option.image_url ?? ""} upload={upload} disabled={disabled} compact change={url=>modifyGroup(group.id,current=>({...current,options:current.options.map(item=>item.id===option.id?{...item,image_url:url||null}:item)}))}/>
                     <button type="button" onClick={() => {
                       if (window.confirm("Hapus pilihan dan keluarkan kombinasi terkait dari penjualan?")) {
                         modifyGroup(group.id, current => ({ ...current, options: current.options.filter(item => item.id !== option.id) }), true);
@@ -269,7 +258,7 @@ export function VariantBuilder({
                 <label>Harga SKU (Rp)<input type="number" min={0} max={1000000000} value={row.price_override_idr ?? ""} placeholder="Harga produk" disabled={row.excluded} onChange={event => updateRow(key,{price_override_idr:event.target.value === "" ? null : Number(event.target.value)})} /></label>
                 <label>Stok fisik<input aria-label="Stok fisik" type="number" min={row.reserved_qty ?? 0} max={100000} value={row.stock_qty} disabled={row.excluded} onChange={event => updateRow(key,{stock_qty:Number(event.target.value)})} /><small>{row.reserved_qty ?? 0} dipesan</small></label>
                 <label>Status<select value={row.excluded ? "excluded" : row.status} onChange={event => updateRow(key, event.target.value === "excluded" ? {excluded:true} : {excluded:false,status:event.target.value === "active" ? "active" : "inactive"})}><option value="active">Aktif</option><option value="inactive">Nonaktif</option>{groups.length > 0 && <option value="excluded">Tidak dijual</option>}</select></label>
-                <details className="vb-photo"><summary>{row.image_url ? "Foto SKU" : inherited ? "Foto pilihan" : "Foto produk"}</summary><label>URL foto SKU<input value={row.image_url ?? ""} onChange={event => updateRow(key,{image_url:event.target.value || null})} /></label><label>Unggah foto SKU<input type="file" accept="image/png,image/jpeg,image/webp" onChange={event => void updatePhoto(event.target.files?.[0], url => updateRow(key,{image_url:url}))} /></label></details>
+                <details className="vb-photo"><summary>{row.image_url ? "Foto SKU" : inherited ? "Foto pilihan" : "Foto produk"}</summary><SellerImageField label="Unggah foto SKU" value={row.image_url??""} upload={upload} disabled={disabled||row.excluded} compact change={url=>updateRow(key,{image_url:url||null})}/></details>
               </div>
             </div>;
           })}

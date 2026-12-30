@@ -3,6 +3,7 @@ import { type Product, type Banner, useData } from "./api";
 import { groups, icons } from "../../shared/category-icons";
 import { CategoryArt, autoIcon } from "./storefront/CategoryArt";
 import "./display-fields.css";
+import { SellerImageField } from "./SellerImageField";
 
 const label = (id: string) =>
   id.replaceAll("-", " ").replace(/^./, (c) => c.toUpperCase());
@@ -147,10 +148,12 @@ export function CategoryField({
 
 export function BannerEditor({
   initial,
-  sid,
+  sid, upload, disabled,
 }: {
   initial: Banner[];
   sid: string;
+  upload: (file: File) => Promise<string>;
+  disabled: boolean;
 }) {
   const { value } = useData<{ products: Product[] }>(
     "/api/merchant/stores/" + sid + "/products",
@@ -161,7 +164,7 @@ export function BannerEditor({
   const [active, setActive] = useState(0);
   const item = items[active];
   function patch(changes: Partial<Banner>) {
-    setItems(items.map((x, i) => (i === active ? { ...x, ...changes } : x)));
+    setItems(previous=>previous.map((x, i) => (i === active ? { ...x, ...changes } : x)));
   }
   function move(to: number) {
     const copy = items.slice();
@@ -182,7 +185,7 @@ export function BannerEditor({
         <strong>Banner etalase</strong>
         <button
           type="button"
-          disabled={items.length >= 5}
+          disabled={disabled || items.length >= 5}
           onClick={() => {
             setItems([
               ...items,
@@ -207,6 +210,7 @@ export function BannerEditor({
                 key={i}
                 type="button"
                 aria-pressed={i === active}
+                disabled={disabled}
                 onClick={() => setActive(i)}
               >
                 {i + 1}
@@ -245,17 +249,7 @@ export function BannerEditor({
                 onChange={(e) => patch({ title: e.target.value })}
               />
             </label>
-            <label>
-              Link foto (opsional)
-              <input
-                type="text"
-                inputMode="url"
-                maxLength={2000}
-                placeholder="https://"
-                value={item.image}
-                onChange={(e) => patch({ image: e.target.value.trim() })}
-              />
-            </label>
+            <SellerImageField key={active} label={`Unggah foto banner ${active + 1}`} value={item.image} change={image=>patch({ image })} upload={upload} disabled={disabled}/>
             <label>
               Tujuan saat diklik
               <select
@@ -275,20 +269,21 @@ export function BannerEditor({
           <div className="ns-order">
             <button
               type="button"
-              disabled={!active}
+              disabled={disabled || !active}
               onClick={() => move(active - 1)}
             >
               ← Geser
             </button>
             <button
               type="button"
-              disabled={active === items.length - 1}
+              disabled={disabled || active === items.length - 1}
               onClick={() => move(active + 1)}
             >
               Geser →
             </button>
             <button
               type="button"
+              disabled={disabled}
               onClick={() => {
                 setItems(items.filter((_, i) => i !== active));
                 setActive(Math.max(0, active - 1));
@@ -299,7 +294,7 @@ export function BannerEditor({
           </div>
           {invalid !== -1 && (
             <small role="alert">
-              Lengkapi judul atau periksa link foto banner {invalid + 1} sebelum
+              Lengkapi judul atau ganti foto banner {invalid + 1} sebelum
               menyimpan.
             </small>
           )}

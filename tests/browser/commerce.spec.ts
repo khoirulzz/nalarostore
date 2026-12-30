@@ -86,10 +86,12 @@ test("merchant → product → guest checkout → manual verification → comple
   await expect(page.locator(".seller-editor-back")).toBeVisible();
   await expect(page.getByLabel("Unggah foto utama")).toHaveCount(1);
   await expect(page.getByLabel("Unggah foto galeri")).toHaveCount(1);
-  await page.getByRole("button", { name: "Tambah foto dari link" }).click();
-  await expect(page.getByLabel("Link foto 1")).toBeVisible();
+  const image = { name: "test-photo.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jqWQAAAAASUVORK5CYII=", "base64") };
+  await expect(page.getByRole("button", { name: "Tambah foto dari link" })).toHaveCount(0);
+  await page.getByLabel("Unggah foto galeri").setInputFiles(image);
+  await expect(page.getByLabel("Ganti foto galeri 1")).toHaveCount(1);
   await page.getByRole("button", { name: "Hapus foto galeri 1" }).click();
-  await expect(page.getByLabel("Link foto 1")).toHaveCount(0);
+  await expect(page.getByLabel("Ganti foto galeri 1")).toHaveCount(0);
   await page.getByRole("button", { name: "Tambah kelompok" }).click();
   await page.getByLabel("Nama kelompok 1").fill("Ukuran");
   await page.getByLabel("Tambah pilihan Ukuran").fill("M");
