@@ -1,13 +1,14 @@
 import { ThemePicker } from "./ThemePicker";
 import { VariantBuilder, initialVariantDraft, variantSubmission } from "./VariantBuilder";
 import { CategoryField, BannerEditor } from "./DisplayFields";
+import { SellerImageField, StoredImageField, useSellerImageUpload, sellerImageAccept } from "./SellerImageField";
 import { AdminModal } from "./AdminStore";
 import { MediaImage } from "../components/MediaImage";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Icon, type IconName } from "../components/Icon";
 import { RequireAuth, AccountSecurity } from "./Auth";
-import { authorizationHeaders, requireFirebase } from "../lib/firebase";
+import { requireFirebase } from "../lib/firebase";
 import { signOut } from "firebase/auth";
 import { Customers, Analytics, ExportButton } from "./Operations";
 import {
@@ -21,7 +22,6 @@ import "./seller-center.css";
 import {
   api,
   APIError,
-  adminContextHeaders,
   useData,
   rupiah,
   label,
@@ -935,12 +935,15 @@ function ProductEditor({
     [image, setImage] = useState(product?.primary_image_url || ""),
     [gallery, setGallery] = useState(product?.gallery || []),
     [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
+    [saving, setBusy] = useState(false);
+  const { uploading, upload: uploadMedia } = useSellerImageUpload(sid);
+  const busy = saving || uploading;
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (busy) return;
     if (gallery.some((photo) => !photo.url.trim())) {
       setError(
-        "Masih ada foto galeri tanpa link. Lengkapi atau hapus foto kosong terlebih dahulu.",
+        "Masih ada foto galeri kosong. Unggah gambar atau hapus foto kosong terlebih dahulu.",
       );
       return;
     }
@@ -974,36 +977,12 @@ function ProductEditor({
       setBusy(false);
     }
   }
-  async function uploadMedia(file: File): Promise<string> {
-    setBusy(true);
-    setError("");
-    try {
-      const response = await fetch(`/api/merchant/stores/${sid}/media`, {
-        method: "POST",
-        headers: {
-          "content-type": file.type,
-          ...(await authorizationHeaders()),
-          ...adminContextHeaders(`/api/merchant/stores/${sid}/media`),
-        },
-        body: file,
-      });
-      const result = (await response.json()) as {
-        error?: string;
-        url?: string;
-      };
-      if (!response.ok || !result.url) {
-        throw Error(result.error || "Foto belum berhasil diunggah. Coba lagi.");
-      }
-      return result.url;
-    } finally {
-      setBusy(false);
-    }
-  }
   async function upload(
     file?: File,
     target: "main" | "gallery" = "main",
   ) {
     if (!file || busy) return;
+    setError("");
     try {
       const url = await uploadMedia(file);
       if (target === "gallery")
@@ -1016,7 +995,7 @@ function ProductEditor({
   return (
     <div className="seller-product-editor">
       <div className="seller-editor-heading">
-        <button type="button" className="seller-editor-back" onClick={done}>
+        <button type="button" className="seller-editor-back" onClick={done} disabled={busy}>
           <Icon name="arrow-left" size={17} /> <span>Kembali ke produk</span>
         </button>
         <h1>{duplicate?"Duplikat produk":product ? "Edit produk" : "Tambah produk"}</h1>
@@ -1099,41 +1078,7 @@ function ProductEditor({
           <p className="seller-editor-section-help">
             Pilih foto terbaik untuk tampilan pertama produkmu.
           </p>
-          <label className="seller-file-picker">
-            <Icon name="upload" size={19} />
-            <span className="seller-picker-copy">
-              <strong>{busy ? "Mengunggah foto…" : "Unggah foto utama"}</strong>
-              <small>JPG, PNG atau WebP dari perangkatmu</small>
-            </span>
-            <Icon name="plus" size={17} />
-            <input
-              type="file"
-              aria-label="Unggah foto utama"
-              accept="image/png,image/jpeg,image/webp"
-              disabled={busy}
-              onChange={(e) => {
-                const file = e.currentTarget.files?.[0];
-                e.currentTarget.value = "";
-                void upload(file);
-              }}
-            />
-          </label>
-          <label>
-            Link foto produk (opsional)
-            <input
-              value={image}
-              onChange={(e) => setImage(e.target.value)}
-              placeholder="https://..."
-            />
-            <small>Unggah foto dari perangkat atau gunakan link gambar.</small>
-          </label>
-          {image && (
-            <MediaImage
-              className="editor-photo"
-              src={image}
-              alt="Pratinjau produk"
-            />
-          )}
+          <SellerImageField label="Unggah foto utama" value={image} change={setImage} upload={uploadMedia} disabled={busy}/>
         </section>
         <section className="seller-editor-section seller-gallery-section">
           <header className="seller-editor-section-head">
@@ -1144,8 +1089,7 @@ function ProductEditor({
             <span>{gallery.length}/12</span>
           </header>
           <p className="seller-editor-section-help">
-            Tampilkan sisi lain produkmu. Kamu bisa mengunggah foto atau
-            memasukkan link gambar.
+            Tampilkan sisi lain produkmu dengan mengunggah foto dari perangkat.
           </p>
           {gallery.length === 0 && (
             <div className="seller-gallery-empty">
@@ -1171,22 +1115,7 @@ function ProductEditor({
                   </div>
                 )}
                 <div className="seller-gallery-fields">
-                  <label>
-                    Link foto {index + 1}
-                    <input
-                      value={galleryPhoto.url}
-                      placeholder="https://..."
-                      onChange={(event) =>
-                        setGallery((previous) =>
-                          previous.map((photo, current) =>
-                            current === index
-                              ? { ...photo, url: event.target.value }
-                              : photo,
-                          ),
-                        )
-                      }
-                    />
-                  </label>
+                  <SellerImageField label={`Ganti foto galeri ${index + 1}`} value={galleryPhoto.url} preview={false} remove={false} compact upload={uploadMedia} disabled={busy} change={url=>setGallery(previous=>previous.map((photo,current)=>current===index?{...photo,url}:photo))}/>
                   <label>
                     Keterangan foto (opsional)
                     <input
@@ -1230,14 +1159,14 @@ function ProductEditor({
                 <small>
                   {gallery.length >= 12
                     ? "Maksimal 12 foto tambahan"
-                    : "Pilih gambar dari perangkat"}
+                    : "JPG, PNG, WebP · maks. 5 MB"}
                 </small>
               </span>
               <Icon name="arrow-right" size={16} />
               <input
                 type="file"
                 aria-label="Unggah foto galeri"
-                accept="image/png,image/jpeg,image/webp"
+                accept={sellerImageAccept}
                 disabled={busy || gallery.length >= 12}
                 onChange={(event) => {
                   const file = event.currentTarget.files?.[0];
@@ -1246,16 +1175,6 @@ function ProductEditor({
                 }}
               />
             </label>
-            <button
-              type="button"
-              className="seller-editor-add"
-              disabled={busy || gallery.length >= 12}
-              onClick={() =>
-                setGallery((previous) => [...previous, { url: "", alt: "" }])
-              }
-            >
-              <Icon name="plus" size={18} /> Tambah foto dari link
-            </button>
           </div>
         </section>
         <VariantBuilder value={variantDraft} change={setVariantDraft} disabled={busy} upload={uploadMedia} lowStockThreshold={lowStockThreshold} />
@@ -1280,7 +1199,7 @@ function ProductEditor({
         <div className="seller-editor-footer">
           <button className="button button-dark" disabled={busy}>
             <Icon name="check" size={18} />{" "}
-            {busy ? "Menyimpan…" : "Simpan produk"}
+            {uploading ? "Mengunggah…" : saving ? "Menyimpan…" : "Simpan produk"}
           </button>
           <button
             type="button"
@@ -1687,7 +1606,9 @@ function StoreSettings({
   const [rev, setRev] = useState(0),
     [error, setError] = useState(""),
     [message, setMessage] = useState(""),
-    [busy, setBusy] = useState(false);
+    [working, setBusy] = useState(false);
+  const { uploading, upload: uploadMedia } = useSellerImageUpload(sid);
+  const busy = working || uploading;
   const [confirmPause, setConfirmPause] = useState(false);
   const { value, error: loadError, loading } = useData<{ settings: Settings }>(
     `/api/merchant/stores/${sid}/settings`,
@@ -1733,28 +1654,6 @@ function StoreSettings({
       setMessage("Pengaturan disimpan.");
       setQrisKey(undefined);
       setRev((r) => r + 1);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function uploadQRIS(file?: File) {
-    if (!file) return;
-    setBusy(true);
-    try {
-      const response = await fetch(`/api/merchant/stores/${sid}/media`, {
-        method: "POST",
-        headers: {
-          "content-type": file.type,
-          ...(await authorizationHeaders()),
-          ...adminContextHeaders(`/api/merchant/stores/${sid}/media`),
-        },
-        body: file,
-      });
-      const result = (await response.json()) as { key: string; error?: string };
-      if (!response.ok) throw Error(result.error || "Unggah QRIS gagal.");
-      setQrisKey(result.key);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -1969,9 +1868,9 @@ function StoreSettings({
           <ThemePicker sid={sid} settings={value.settings}/>
           <h2><Icon name="eye" size={20}/> Etalase & banner</h2>
           <label>Judul etalase<input name="hero_title" defaultValue={value.settings.hero_title}/></label>
-          <label>Link foto etalase<input name="hero_image_url" defaultValue={value.settings.hero_image_url||""}/></label>
-          <BannerEditor initial={value.settings.banners ?? []} sid={sid}/>
-          <label>Link gambar logo<input name="logo_url" defaultValue={value.settings.logo_url||""}/></label>
+          <StoredImageField label="Unggah foto etalase" name="hero_image_url" initial={value.settings.hero_image_url||""} upload={uploadMedia} disabled={busy}/>
+          <BannerEditor initial={value.settings.banners ?? []} sid={sid} upload={uploadMedia} disabled={busy}/>
+          <StoredImageField label="Unggah logo toko" name="logo_url" initial={value.settings.logo_url||""} upload={uploadMedia} disabled={busy}/>
           </div>
           <div className="sc-settings-group" data-settings-view="settings" hidden={design}>
           <h2><Icon name="box" size={20} /> Identitas toko</h2>
@@ -2054,37 +1953,7 @@ function StoreSettings({
               placeholder="Bank, nomor rekening, nama pemilik"
             />
           </label>
-          <label>
-            Gambar QRIS toko (opsional)
-            <input
-              type="file"
-              accept="image/png,image/jpeg,image/webp"
-              onChange={(e) => uploadQRIS(e.target.files?.[0])}
-            />
-          </label>
-          {(qrisKey === undefined
-            ? value.settings.qris_media_key
-            : qrisKey) && (
-            <div>
-              <MediaImage
-                className="qris-image"
-                src={
-                  "/api/media/" +
-                  (qrisKey === undefined
-                    ? value.settings.qris_media_key
-                    : qrisKey)
-                }
-                alt="QRIS toko"
-              />
-              <button
-                type="button"
-                className="seller-inline-button"
-                onClick={() => setQrisKey(null)}
-              >
-                <Icon name="close" size={16} /> Hapus QRIS
-              </button>
-            </div>
-          )}
+          <SellerImageField label="Unggah gambar QRIS" value={(qrisKey===undefined?value.settings.qris_media_key:qrisKey)?"/api/media/"+(qrisKey===undefined?value.settings.qris_media_key:qrisKey):""} upload={uploadMedia} disabled={busy} change={url=>setQrisKey(url?url.slice("/api/media/".length):null)}/>
           <label>
             Kebijakan toko
             <textarea
@@ -2107,7 +1976,7 @@ function StoreSettings({
             className="button button-dark seller-save-settings"
             disabled={busy}
           >
-            <Icon name="check" size={18} /> Simpan pengaturan
+            <Icon name="check" size={18} /> {uploading ? "Mengunggah…" : "Simpan pengaturan"}
           </button>
         </form>
       )}

@@ -119,3 +119,17 @@
 .seller-center .seller-readiness-item > span { overflow-wrap:anywhere; }
 .seller-center .workspace-bottom-nav a.active,
 .seller-center .workspace-bottom-nav button.active { color:#a50b3c; }
+/* Consistent file-only image inputs across all seller editors. */
+.seller-image-field{display:grid;gap:.55rem;min-width:0;align-content:start}
+.seller-image-field .seller-file-picker{min-width:0;width:100%;box-sizing:border-box;cursor:pointer}
+.seller-image-field .seller-file-picker:has(input:disabled){cursor:not-allowed;opacity:.65}
+.seller-image-preview{display:block;max-width:100%;width:100%;height:120px;border:1px solid #e4e7ec;border-radius:10px;object-fit:contain;background:#f6f7f8}
+.seller-image-field .seller-editor-remove{justify-self:start;min-height:34px}
+.seller-image-compact .seller-image-preview{height:80px}
+.seller-image-field .live-error{margin:0;overflow-wrap:anywhere}
+.seller-image-field .seller-file-picker{position:relative;display:flex;flex-direction:row;align-items:center;gap:10px;min-height:66px;padding:10px 12px;border:1px dashed #c9c8ce;border-radius:10px;background:#fafafa;color:#52505a;text-align:left}
+.seller-image-field .seller-file-picker>input[type="file"]{position:absolute!important;inset:0;width:100%!important;height:100%!important;min-height:0!important;padding:0!important;margin:0!important;opacity:0;cursor:pointer}
+.seller-image-field .seller-file-picker:focus-within{outline:2px solid #af446d;outline-offset:2px}
+.seller-image-field .seller-picker-copy strong,.seller-image-field .seller-picker-copy small{color:inherit;overflow-wrap:anywhere}
+.seller-image-compact .seller-file-picker{min-height:54px;padding:8px}
+.seller-product-editor .seller-gallery-actions{grid-template-columns:1fr}

@@ -1,0 +1,93 @@
+import {test, expect} from "@playwright/test";
+
+const image = { name: "test-picture.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jqWQAAAAASUVORK5CYII=", "base64") };
+
+test("seller image fields upload through the scoped media API and persist without URL entry", async ({ page }) => {
+  test.setTimeout(120000);
+  await page.setViewportSize({width:390,height:844});
+  await page.goto("/login");
+  await page.getByRole("button",{name:"Masuk",exact:true}).click();
+  await page.getByLabel("Email",{exact:true}).fill("owner@local.test");
+  await page.getByLabel("Kata sandi",{exact:true}).fill("LocalTest123");
+  await page.getByRole("button",{name:"Masuk",exact:true}).click();
+  await expect(page).toHaveURL(/admin$|\/app$/);
+  await page.goto("/app/new");
+  await page.getByLabel("Nama toko").fill("Toko Foto Uji");
+  await page.getByLabel("Link toko").fill("toko-foto-uji");
+  await page.getByRole("button",{name:"Buat toko",exact:true}).click();
+  await expect(page.getByRole("heading",{name:"Ringkasan toko"})).toBeVisible();
+  const guide=page.getByRole("dialog").getByRole("button",{name:"Lewati",exact:true});
+  if(await guide.isVisible()) await guide.click();
+  async function upload(label:string) {
+    const response=page.waitForResponse(r=>/\/api\/merchant\/stores\/[^/]+\/media$/.test(new URL(r.url()).pathname)&&r.request().method()==="POST");
+    await page.getByLabel(label,{exact:true}).setInputFiles(image);
+    const r=await response; expect(r.status()).toBe(201);
+    const data=await r.json(); expect(data.url).toBe("/api/media/"+data.key);
+    await expect(page.getByLabel(label,{exact:true})).toBeEnabled();
+    return data.url as string;
+  }
+  await page.goto("/app/design");
+  await expect(page.getByLabel("Unggah foto etalase",{exact:true})).toBeVisible();
+  await expect(page.getByLabel(/Link foto etalase|Link gambar logo/)).toHaveCount(0);
+  const hero=await upload("Unggah foto etalase");
+  const logo=await upload("Unggah logo toko");
+  await expect(page.locator('input[name="hero_image_url"]')).toHaveValue(hero);
+  await expect(page.locator('input[name="logo_url"]')).toHaveValue(logo);
+  // Failed replacement leaves the existing image unchanged.
+  await page.getByLabel("Unggah logo toko",{exact:true}).setInputFiles({name:"broken.png",mimeType:"image/png",buffer:Buffer.from("not-image")});
+  await expect(page.getByText("Gunakan gambar JPG, PNG atau WebP yang valid.")).toBeVisible();
+  await expect(page.locator('input[name="logo_url"]')).toHaveValue(logo);
+  await page.getByRole("button",{name:"Tambah banner"}).click();
+  await page.getByLabel("Judul",{exact:true}).fill("Banner uji");
+  const banner=await upload("Unggah foto banner 1");
+  await expect(page.locator('input[name="banners"]')).toHaveValue(new RegExp(banner));
+  await page.getByRole("button",{name:"Simpan pengaturan"}).click();
+  await expect(page.getByText("Pengaturan disimpan.")).toBeVisible();
+  await page.reload();
+  await expect(page.locator('input[name="hero_image_url"]')).toHaveValue(hero);
+  await expect(page.locator('input[name="logo_url"]')).toHaveValue(logo);
+  await expect(page.locator('input[name="banners"]')).toHaveValue(new RegExp(banner));
+  await page.goto("/app/settings");
+  const qris=await upload("Unggah gambar QRIS");
+  const settings=page.waitForResponse(r=>r.url().endsWith("/settings")&&r.request().method()==="PUT");
+  await page.getByRole("button",{name:"Simpan pengaturan"}).click();
+  const settingResponse=await settings;expect(settingResponse.ok()).toBe(true);
+  expect(settingResponse.request().postDataJSON().qris_media_key).toBe(qris.replace("/api/media/",""));
+  await page.goto("/app/products");
+  await page.getByRole("button",{name:"Tambah produk"}).click();
+  await expect(page.getByLabel(/Link foto|URL foto/)).toHaveCount(0);
+  const main=await upload("Unggah foto utama");
+  const gallery=await upload("Unggah foto galeri");
+  await expect(page.getByLabel("Ganti foto galeri 1")).toHaveCount(1);
+  const replacement=await upload("Ganti foto galeri 1");
+  expect(replacement).not.toBe(gallery);
+  await page.getByRole("button",{name:"Tambah kelompok"}).click();
+  await page.getByLabel("Nama kelompok 1").fill("Warna");
+  await page.getByLabel("Tambah pilihan Warna").fill("Merah");
+  await page.getByLabel("Tambah pilihan Warna").press("Enter");
+  await page.locator(".vb-chips summary").filter({hasText:"Merah"}).click();
+  const option=await upload("Unggah foto pilihan");
+  await page.locator(".vb-row-toggle").click();
+  await page.locator(".vb-photo summary").click();
+  const sku=await upload("Unggah foto SKU");
+  await page.getByLabel("Nama produk").fill("Produk Foto Uji");
+  await page.getByLabel("Link produk").fill("produk-foto-uji");
+  await page.getByLabel("Kategori",{exact:true}).fill("Pakaian");
+  await page.getByLabel("Harga (Rp)",{exact:true}).fill("120000");
+  await page.getByLabel("Stok fisik",{exact:true}).last().fill("5");
+  const save=page.waitForResponse(r=>/\/products$/.test(r.url())&&r.request().method()==="POST");
+  await page.getByRole("button",{name:"Simpan produk"}).click();
+  const product=await save;expect(product.ok()).toBe(true);
+  const payload=product.request().postDataJSON();
+  expect(payload.primary_image_url).toBe(main);
+  expect(payload.gallery[0].url).toBe(replacement);
+  expect(payload.variant_groups[0].options[0].image_url).toBe(option);
+  expect(payload.variants[0].image_url).toBe(sku);
+  await expect(page.getByRole("heading",{name:"Produk Foto Uji"})).toBeVisible();
+  await page.getByRole("button",{name:"Edit Produk Foto Uji"}).click();
+  await expect(page.getByLabel("Ganti foto galeri 1")).toHaveCount(1);
+  for (const width of [320,390,768,1440]) {
+    await page.setViewportSize({width,height:900});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  }
+});
