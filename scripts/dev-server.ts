@@ -5,6 +5,7 @@ import { startDB, newTestConnection } from "./test-db";
 import { loadLocalEnv, databaseClient } from "./env";
 import { localMedia } from "./local-media";
 import { handleAPI, type RuntimeEnv } from "../worker";
+import { databaseHealth } from "../worker/lib/health";
 import { HttpError, token } from "../worker/lib/security";
 import { expireReservations } from "../worker/lib/commerce";
 import { billingCycle } from "../worker/lib/billing";
@@ -104,6 +105,12 @@ const vite = await createViteServer({
 });
 const server = createServer(async (req, res) => {
   const url = new URL(req.url || "/", appOrigin);
+  if (url.pathname === "/health") {
+    const response = await databaseHealth(new Request(url, { method: req.method }), newConnection);
+    res.writeHead(response.status, Object.fromEntries(response.headers));
+    res.end(Buffer.from(await response.arrayBuffer()));
+    return;
+  }
   if (!url.pathname.startsWith("/api/")) {
     vite.middlewares(req, res);
     return;

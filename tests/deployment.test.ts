@@ -304,6 +304,7 @@ describe("deployment artifacts", () => {
     expect(pages).not.toMatch(/"(?:main|assets|r2_buckets|secrets|vars)"\s*:/);
     expect(backend).not.toMatch(/"(?:assets|pages_build_output_dir)"\s*:/);
     expect(backend).toContain("nalaro.store/api/*");
+    expect(backend).toContain("nalaro.store/health*");
     expect(backend).toContain("nalaro.store/s/*");
     const scripts = JSON.parse(read("package.json")).scripts;
     expect(scripts["deploy:worker"]).toContain(
@@ -381,5 +382,51 @@ describe("database readiness", () => {
       schema: 7,
     });
     expect(client.end).toHaveBeenCalledOnce();
+  });
+});
+
+describe("lightweight database monitoring at /health", () => {
+  const configured = {
+    ...env,
+    HYPERDRIVE: { connectionString: "postgresql://test" },
+  } as RuntimeEnv;
+
+  it("executes only one database query on GET and HEAD, never caches, and closes each connection", async () => {
+    const client = { query: vi.fn().mockResolvedValue({ rows: [{ "?column?": 1 }] }), end: vi.fn() };
+    vi.mocked(connect).mockResolvedValue(new DB(client));
+    for (const method of ["GET", "HEAD"]) {
+      const response = await worker.fetch(new Request(env.APP_ORIGIN + "/health?probe=1", { method }), configured, ctx);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      if (method === "HEAD") expect(await response.text()).toBe("");
+      else expect(await response.json()).toEqual({ status: "ok", database: "connected" });
+    }
+    expect(client.query.mock.calls).toEqual([["SELECT 1", []], ["SELECT 1", []]]);
+    expect(client.end).toHaveBeenCalledTimes(2);
+  });
+
+  it("returns 503 without database details on missing binding, failed connection or failed query", async () => {
+    const missing = await worker.fetch(new Request(env.APP_ORIGIN + "/health"), env, ctx);
+    expect(missing.status).toBe(503);
+    expect(await missing.json()).toEqual({ status: "unavailable", database: "not-configured" });
+    expect(connect).not.toHaveBeenCalled();
+    vi.mocked(connect).mockRejectedValueOnce(new Error("sensitive connection detail"));
+    const failedConnect = await worker.fetch(new Request(env.APP_ORIGIN + "/health"), configured, ctx);
+    expect(failedConnect.status).toBe(503);
+    expect(await failedConnect.json()).toEqual({ status: "unavailable", database: "unreachable" });
+    const client = { query: vi.fn().mockRejectedValue(new Error("sensitive SQL detail")), end: vi.fn() };
+    vi.mocked(connect).mockResolvedValue(new DB(client));
+    const failedQuery = await worker.fetch(new Request(env.APP_ORIGIN + "/health"), configured, ctx);
+    expect(failedQuery.status).toBe(503);
+    expect(failedQuery.headers.get("cache-control")).toBe("no-store");
+    expect(await failedQuery.json()).toEqual({ status: "unavailable", database: "unreachable" });
+    expect(client.end).toHaveBeenCalledOnce();
+  });
+
+  it("rejects unsupported HTTP methods without opening the DB", async () => {
+    const response = await worker.fetch(new Request(env.APP_ORIGIN + "/health", { method: "POST" }), configured, ctx);
+    expect(response.status).toBe(405);
+    expect(response.headers.get("allow")).toBe("GET, HEAD");
+    expect(connect).not.toHaveBeenCalled();
   });
 });

@@ -1,5 +1,6 @@
 import { adminStoreRoutes, deleteStoreMedia } from "./lib/admin-stores";
 import { connect, type DB } from "./lib/db";
+import { databaseHealth } from "./lib/health";
 import { assert, HttpError, json } from "./lib/security";
 import { authRoutes, identity, rateLimit } from "./lib/auth";
 import { catalogRoutes, productList, publicStore } from "./lib/catalog";
@@ -308,6 +309,10 @@ const handler = {
         destination.pathname = url.pathname;
         destination.search = url.search;
         return Response.redirect(destination, 301);
+      }
+      if (url.pathname === "/health") {
+        const connection = env.HYPERDRIVE?.connectionString;
+        return databaseHealth(request, connection ? () => connect(connection) : undefined);
       }
       if (url.pathname === "/api/live") return json({ status: "ok" });
       if (!url.pathname.startsWith("/api/")) {
