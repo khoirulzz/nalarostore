@@ -75,35 +75,69 @@ test("seller mobile editor and order operations recover without accidental dupli
 
   // Real authentication/workspace and disposable fixture DB; network fault paths
   // use intercepted responses, never any real order or transaction.
-  let inventoryFailure = true;
-  await page.route("**/api/merchant/stores/*/inventory?*", (route) =>
-    inventoryFailure
-      ? route.fulfill({ status: 503, json: { error: "Layanan stok uji mati" } })
-      : route.fulfill({
-          json: {
-            hasMore: false,
-            stock: [
-              {
-                id: "sku-fixture",
-                name: "Kopi Baru",
-                option_label: "Default",
-                sku: "KOPI-01",
-                stock_qty: 8,
-                reserved_qty: 2,
-                available_stock: 6,
-                low_stock_threshold: 5,
-              },
-            ],
-            movements: [],
+  let stockFailure = true;
+  let historyFailure = true;
+  let historyReads = 0;
+  let releaseHistory!: () => void;
+  const initialHistory = new Promise<void>((resolve) => {
+    releaseHistory = resolve;
+  });
+  await page.route("**/api/merchant/stores/*/inventory?*", async (route) => {
+    const view = new URL(route.request().url()).searchParams.get("view");
+    if (view === "stock" && stockFailure)
+      return route.fulfill({
+        status: 503,
+        json: { error: "Persediaan uji belum tersedia" },
+      });
+    if (view === "history") {
+      historyReads++;
+      if (historyFailure) {
+        await initialHistory;
+        return route.fulfill({
+          status: 503,
+          json: { error: "Layanan riwayat stok uji mati" },
+        });
+      }
+    }
+    return route.fulfill({
+      json: {
+        hasMore: false,
+        stock: [
+          {
+            id: "sku-fixture",
+            name: "Kopi Baru",
+            option_label: "Default",
+            sku: "KOPI-01",
+            stock_qty: 8,
+            reserved_qty: 2,
+            available_stock: 6,
+            low_stock_threshold: 5,
           },
-        }),
-  );
+        ],
+        movements: [],
+      },
+    });
+  });
   await page.goto("/app/inventory");
+  await expect(page.getByText("Persediaan uji belum tersedia")).toBeVisible();
+  stockFailure = false;
   await page.getByRole("button", { name: "Riwayat stok" }).click();
-  await expect(page.getByText("Layanan stok uji mati")).toBeVisible();
+  await expect(page.getByText("Memuat riwayat stok…")).toBeVisible();
+  await expect(page.getByText("Persediaan uji belum tersedia")).toHaveCount(0);
+  releaseHistory();
+  await expect(page.getByText("Layanan riwayat stok uji mati")).toBeVisible();
   await expect(page.getByText("Memuat riwayat stok…")).toHaveCount(0);
-  inventoryFailure = false;
+  const failedReads = historyReads;
+  historyFailure = false;
+  const retry = page.waitForResponse(
+    (response) =>
+      response.url().includes("/inventory?") &&
+      new URL(response.url()).searchParams.get("view") === "history" &&
+      response.ok(),
+  );
   await page.getByRole("button", { name: "Coba lagi" }).click();
+  await retry;
+  expect(historyReads).toBe(failedReads + 1);
   await expect(
     page.getByText("Belum ada riwayat stok", { exact: true }),
   ).toBeVisible();

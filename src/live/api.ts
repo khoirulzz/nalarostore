@@ -1,5 +1,5 @@
 import type { VariantGroup } from "../../shared/variants";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 export class APIError extends Error {
   constructor(
     message: string,
@@ -91,40 +91,48 @@ export function adminContextHeaders(path: string): Record<string, string> {
     : {};
 }
 export function useData<T>(path: string | null, revision = 0) {
-  const [value, setValue] = useState<T | null>(null),
-    [loadedPath, setLoadedPath] = useState<string | null>(null),
-    [error, setError] = useState(""),
-    [loading, setLoading] = useState(true);
+  // Request identity changes immediately during render. An error from a previous
+  // filter, tab, tenant, or retry must not briefly appear on a new request.
+  const resource = useMemo(() => ({ path }), [path]);
+  const request = useMemo(() => ({ resource, revision }), [resource, revision]);
+  const [loaded, setLoaded] = useState<{
+    resource: typeof resource;
+    value: T;
+  } | null>(null);
+  const [settled, setSettled] = useState<{
+    request: typeof request;
+    error: string;
+  } | null>(null);
   useEffect(() => {
+    const requestedPath = request.resource.path;
+    if (!requestedPath) return;
     let current = true;
     const controller = new AbortController();
-    setLoading(true);
-    setError("");
-    if (!path) {
-      setLoading(false);
-      return () => {
-        current = false;
-      };
-    }
-    api<T>(path, "GET", undefined, {}, controller.signal)
+    api<T>(requestedPath, "GET", undefined, {}, controller.signal)
       .then((v) => {
         if (current) {
-          setLoadedPath(path);
-          setValue(v);
+          setLoaded({ resource: request.resource, value: v });
+          setSettled({ request, error: "" });
         }
       })
       .catch((e) => {
-        if (current) setError(e.message);
-      })
-      .finally(() => {
-        if (current) setLoading(false);
+        if (current)
+          setSettled({
+            request,
+            error: e instanceof Error ? e.message : "Data belum dapat dimuat.",
+          });
       });
     return () => {
       current = false;
       controller.abort();
     };
-  }, [path, revision]);
-  return { value: loadedPath === path ? value : null, error, loading };
+  }, [request]);
+  const ready = settled?.request === request;
+  return {
+    value: loaded?.resource === resource ? loaded.value : null,
+    error: ready ? settled.error : "",
+    loading: !!path && !ready,
+  };
 }
 export const rupiah = (v: number | string) =>
   new Intl.NumberFormat("id-ID", {

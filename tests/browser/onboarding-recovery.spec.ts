@@ -50,11 +50,31 @@ test("buyer verification on a different browser and recovery preserve buyer cont
   await mobile.getByRole("link", { name: "Masuk ke akun" }).click();
   await mobile.getByRole("link", { name: "Lupa kata sandi?" }).click();
   await expect(mobile).toHaveURL(/forgot-password\?buyer=1/);
-  await mobile
-    .getByLabel("Email", { exact: true })
-    .fill("onboarding-cross-device@local.test");
-  await mobile.getByRole("button", { name: "Kirim tautan pemulihan" }).click();
-  await expect(mobile.getByText(/Jika email terdaftar/)).toBeVisible();
+  // The URL can change before React finishes rendering the lazy route.
+  // Scope the email to the recovery form, not the sign-in form being replaced.
+  const recovery = mobile.locator("form").filter({
+    has: mobile.getByRole("heading", { name: "Lupa kata sandi", exact: true }),
+  });
+  await expect(recovery).toBeVisible();
+  const resetEmail = recovery.getByLabel("Email", { exact: true });
+  await resetEmail.fill("onboarding-cross-device@local.test");
+  await expect(resetEmail).toHaveValue("onboarding-cross-device@local.test");
+  const resetResponse = mobile.waitForResponse(
+    (response) =>
+      response.url().startsWith("http://127.0.0.1:9099/") &&
+      response.url().includes("accounts:sendOobCode") &&
+      response.request().postDataJSON()?.requestType === "PASSWORD_RESET",
+  );
+  await recovery
+    .getByRole("button", { name: "Kirim tautan pemulihan" })
+    .click();
+  const sent = await resetResponse;
+  expect(sent.ok()).toBe(true);
+  expect(sent.request().postDataJSON()).toMatchObject({
+    email: "onboarding-cross-device@local.test",
+    continueUrl: base + "/buyer/login",
+  });
+  await expect(recovery.getByText(/Jika email terdaftar/)).toBeVisible();
   const reset = await codes("PASSWORD_RESET");
   expect(reset).toBeTruthy();
   await mobile.goto(
