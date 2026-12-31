@@ -77,13 +77,14 @@ function PageBar({page,hasMore,loading,onChange}:{page:number;hasMore?:boolean;l
     <button disabled={!hasMore||loading} onClick={()=>onChange(page+1)}>Berikutnya <Icon name="chevron-right" size={17}/></button>
   </nav>;
 }
-function Notice({ error }: { error: string }) {
+function Notice({ error, retry }: { error: string; retry?: () => void }) {
   const adminStore = new URLSearchParams(window.location.search).get(
     "adminStore",
   );
   return error ? (
     <p className="live-error" role="alert">
       {error}
+      {retry && <button type="button" className="sc-retry" onClick={retry}>Coba lagi</button>}
       {/paket|[Ll]angganan|[Kk]uota/.test(error) && (
         <Link
           className="seller-upgrade-link"
@@ -127,6 +128,7 @@ export function Workspace() {
     ? chosenStore
     : value?.stores[0]?.id || "";
   const store = value?.stores.find((s) => s.id === sid);
+  const canWrite = Boolean(store && ["owner", "manager"].includes(store.role) && (store.status !== "suspended" || adminStore));
   useEffect(() => {
     if (account.value?.user.id)
       setSelected(
@@ -350,9 +352,9 @@ export function Workspace() {
               ) : section === "analytics" ? (
                 <Analytics sid={sid} />
               ) : section === "products" ? (
-                <Products sid={sid} />
+                <Products sid={sid} canWrite={canWrite} />
               ) : section === "orders" ? (
-                <Orders sid={sid} />
+                <Orders sid={sid} canWrite={canWrite} />
               ) : section === "settings" || section === "design" ? (
                 <StoreSettings
                   sid={sid}
@@ -785,10 +787,10 @@ function Overview({ sid, store }: { sid: string; store: Store }) {
     </>
   );
 }
-function Products({ sid }: { sid: string }) {
+function Products({ sid, canWrite }: { sid: string; canWrite: boolean }) {
   const [rev, setRev] = useState(0),
     [editing, setEditing] = useState<Product | null | false>(false),
-    [q, setQ] = useState("");
+    [q, setQ] = useState(() => new URLSearchParams(location.search).get("q") || "");
   const [page,setPage]=useState(1),[category,setCategory]=useState(""),[status,setStatus]=useState("all"),[stock,setStock]=useState(()=>new URLSearchParams(location.search).get("stock")==="low"?"low":"all");
   const [categories,setCategories]=useState<Pick<Product,"category"|"category_icon">[]>([]);
   const [duplicate,setDuplicate]=useState(false);
@@ -802,7 +804,7 @@ function Products({ sid }: { sid: string }) {
   const filteredProducts = value?.products || [];
   const filtered=!!q||!!category||status!=="all"||stock!=="all";
   function reset(){setQ("");setCategory("");setStatus("all");setStock("all");setPage(1)}
-  if (editing !== false)
+  if (editing !== false && canWrite)
     return (
       <ProductEditor
         products={categories}
@@ -826,16 +828,16 @@ function Products({ sid }: { sid: string }) {
         </div>
         <div className="seller-heading-actions">
           <ExportButton sid={sid} resource="products" />
-          <button
+          {canWrite && <button
             className="button button-dark"
             disabled={loading&&!value}
             onClick={() => {setDuplicate(false);setEditing(null)}}
           >
             <Icon name="plus" size={17} /> Tambah produk
-          </button>
+          </button>}
         </div>
       </div>
-      <Notice error={error} />
+      <Notice error={error} retry={() => setRev(r => r + 1)} />
       <div className="sc-filter-panel"><label className="seller-search">
         <span>Cari produk</span>
         <span className="seller-search-control">
@@ -879,14 +881,14 @@ function Products({ sid }: { sid: string }) {
               )}{" "}
               tersedia
             </span>
-            <div className="sc-product-actions">
+            {canWrite && <div className="sc-product-actions">
               <button aria-label={"Edit " + p.name} title="Edit produk" onClick={() => {setDuplicate(false);setEditing(p)}}><Icon name="edit" size={18}/></button>
               <button aria-label={"Duplikat " + p.name} title="Duplikat produk" onClick={() => {setDuplicate(true);setEditing(p)}}><Icon name="copy" size={17}/></button>
-            </div>
+            </div>}
           </article>
         ))}
       </div>
-      {value && !loading && !filteredProducts.length && (
+      {value && !loading && !error && !filteredProducts.length && (
         <div className="seller-empty" role="status">
           <span className="seller-empty-icon">
             <Icon name="box" size={25} />
@@ -901,14 +903,14 @@ function Products({ sid }: { sid: string }) {
             <button className="seller-text-action" onClick={reset}>
               Hapus filter
             </button>
-          ) : (
+          ) : canWrite ? (
             <button
               className="seller-inline-button"
               onClick={() => setEditing(null)}
             >
               <Icon name="plus" size={16} /> Isi katalog pertama
             </button>
-          )}
+          ) : null}
         </div>
       )}
       {(page>1||value?.hasMore)&&<PageBar page={page} hasMore={value?.hasMore} loading={loading} onChange={setPage}/>}
@@ -938,6 +940,20 @@ function ProductEditor({
     [saving, setBusy] = useState(false);
   const { uploading, upload: uploadMedia } = useSellerImageUpload(sid);
   const busy = saving || uploading;
+  const [name, setName] = useState(duplicate && product ? product.name.slice(0,148) + " (Salinan)" : product?.name || "");
+  const [slug, setSlug] = useState(duplicate && product ? product.slug.slice(0,40).replace(/-+$/, "") + "-" + copySuffix : product?.slug || "");
+  const [customSlug, setCustomSlug] = useState(Boolean(product));
+  const [dirty, setDirty] = useState(false);
+  useEffect(() => {
+    if (!dirty) return;
+    const protect = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", protect);
+    return () => window.removeEventListener("beforeunload", protect);
+  }, [dirty]);
+  function leaveEditor() {
+    if (busy) return;
+    if (!dirty || window.confirm("Perubahan produk belum disimpan. Kembali tanpa menyimpan?")) done();
+  }
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (busy) return;
@@ -945,6 +961,14 @@ function ProductEditor({
       setError(
         "Masih ada foto galeri kosong. Unggah gambar atau hapus foto kosong terlebih dahulu.",
       );
+      return;
+    }
+    if (name.trim().length < 2) {
+      setError("Nama produk perlu minimal 2 karakter.");
+      return;
+    }
+    if (!validStoreSlug(slug)) {
+      setError("Link produk perlu 3–48 karakter, diawali dan diakhiri huruf atau angka.");
       return;
     }
     const f = new FormData(e.currentTarget);
@@ -955,8 +979,8 @@ function ProductEditor({
         `/api/merchant/stores/${sid}/products${product&&!duplicate ? "/" + product.id : ""}`,
         product&&!duplicate ? "PUT" : "POST",
         {
-          slug: f.get("slug"),
-          name: f.get("name"),
+          slug,
+          name: name.trim(),
           description: f.get("description"),
           price_idr: Number(f.get("price")),
           category: f.get("category"),
@@ -970,6 +994,7 @@ function ProductEditor({
           variants: variantSubmission(variantDraft),
         },
       );
+      setDirty(false);
       done();
     } catch (e) {
       setError((e as Error).message);
@@ -985,6 +1010,7 @@ function ProductEditor({
     setError("");
     try {
       const url = await uploadMedia(file);
+      setDirty(true);
       if (target === "gallery")
         setGallery((previous) => [...previous, { url, alt: "" }]);
       else setImage(url);
@@ -995,7 +1021,7 @@ function ProductEditor({
   return (
     <div className="seller-product-editor">
       <div className="seller-editor-heading">
-        <button type="button" className="seller-editor-back" onClick={done} disabled={busy}>
+        <button type="button" className="seller-editor-back" onClick={leaveEditor} disabled={busy}>
           <Icon name="arrow-left" size={17} /> <span>Kembali ke produk</span>
         </button>
         <h1>{duplicate?"Duplikat produk":product ? "Edit produk" : "Tambah produk"}</h1>
@@ -1007,7 +1033,9 @@ function ProductEditor({
       <form
         className="live-form live-editor seller-editor-form"
         onSubmit={save}
+        onChangeCapture={() => setDirty(true)}
       >
+        <fieldset className="sc-product-fields" disabled={saving}>
         <section className="seller-editor-section seller-editor-basics">
           <header className="seller-editor-section-head">
             <div>
@@ -1021,7 +1049,13 @@ function ProductEditor({
               <input
                 required
                 name="name"
-                defaultValue={duplicate&&product?product.name.slice(0,148)+" (Salinan)":product?.name}
+                minLength={2}
+                value={name}
+                onChange={event => {
+                  const next = event.currentTarget.value;
+                  setName(next);
+                  if (!customSlug) setSlug(storeSlug(next));
+                }}
                 maxLength={160}
               />
             </label>
@@ -1030,18 +1064,18 @@ function ProductEditor({
               <input
                 required
                 name="slug"
-                defaultValue={duplicate&&product?product.slug.slice(0,40).replace(/-+$/,"")+"-"+copySuffix:product?.slug}
+                aria-label="Link produk"
+                aria-describedby="product-slug-help"
+                value={slug}
                 placeholder="misal: batik-kawung"
                 pattern={"[a-z0-9][a-z0-9\\-]{1,46}[a-z0-9]"}
                 onChange={(event) => {
-                  event.currentTarget.value = storeSlug(
-                    event.currentTarget.value,
-                  );
+                  setCustomSlug(true);
+                  setSlug(storeSlug(event.currentTarget.value));
                 }}
               />
-              <small>
-                Bagian dari alamat web produkmu. Spasi otomatis menjadi tanda
-                hubung.
+              <small id="product-slug-help">
+                {product && !duplicate ? "Mengubah link dapat membuat alamat produk lama tidak berlaku." : "Dibuat dari nama produk dan dapat kamu ubah."}
               </small>
             </label>
           </div>
@@ -1050,6 +1084,7 @@ function ProductEditor({
             <textarea
               name="description"
               rows={5}
+              maxLength={10000}
               defaultValue={product?.description}
             />
           </label>
@@ -1078,7 +1113,7 @@ function ProductEditor({
           <p className="seller-editor-section-help">
             Pilih foto terbaik untuk tampilan pertama produkmu.
           </p>
-          <SellerImageField label="Unggah foto utama" value={image} change={setImage} upload={uploadMedia} disabled={busy}/>
+          <SellerImageField label="Unggah foto utama" value={image} change={url => { setDirty(true); setImage(url); }} upload={uploadMedia} disabled={busy}/>
         </section>
         <section className="seller-editor-section seller-gallery-section">
           <header className="seller-editor-section-head">
@@ -1115,11 +1150,12 @@ function ProductEditor({
                   </div>
                 )}
                 <div className="seller-gallery-fields">
-                  <SellerImageField label={`Ganti foto galeri ${index + 1}`} value={galleryPhoto.url} preview={false} remove={false} compact upload={uploadMedia} disabled={busy} change={url=>setGallery(previous=>previous.map((photo,current)=>current===index?{...photo,url}:photo))}/>
+                  <SellerImageField label={`Ganti foto galeri ${index + 1}`} value={galleryPhoto.url} preview={false} remove={false} compact upload={uploadMedia} disabled={busy} change={url=>{setDirty(true);setGallery(previous=>previous.map((photo,current)=>current===index?{...photo,url}:photo));}}/>
                   <label>
                     Keterangan foto (opsional)
                     <input
                       value={galleryPhoto.alt}
+                      maxLength={300}
                       placeholder="Contoh: Tampilan bagian belakang"
                       onChange={(event) =>
                         setGallery((previous) =>
@@ -1138,11 +1174,12 @@ function ProductEditor({
                   className="seller-editor-remove"
                   aria-label={`Hapus foto galeri ${index + 1}`}
                   disabled={busy}
-                  onClick={() =>
+                  onClick={() => {
+                    setDirty(true);
                     setGallery((previous) =>
                       previous.filter((_, current) => current !== index),
-                    )
-                  }
+                    );
+                  }}
                 >
                   <Icon name="close" size={16} /> Hapus foto
                 </button>
@@ -1177,7 +1214,7 @@ function ProductEditor({
             </label>
           </div>
         </section>
-        <VariantBuilder value={variantDraft} change={setVariantDraft} disabled={busy} upload={uploadMedia} lowStockThreshold={lowStockThreshold} />
+        <VariantBuilder value={variantDraft} change={value=>{setDirty(true);setVariantDraft(value);}} disabled={busy} upload={uploadMedia} lowStockThreshold={lowStockThreshold} />
         <section className="seller-editor-section seller-product-visibility">
           <header className="seller-editor-section-head">
             <div>
@@ -1195,8 +1232,10 @@ function ProductEditor({
             <small>Produk draft tidak akan ditampilkan kepada pelanggan.</small>
           </label>
         </section>
-        <Notice error={error} />
-        <div className="seller-editor-footer">
+        </fieldset>
+        <div className="sc-product-save-bar">
+          <Notice error={error} />
+          <div className="seller-editor-footer">
           <button className="button button-dark" disabled={busy}>
             <Icon name="check" size={18} />{" "}
             {uploading ? "Mengunggah…" : saving ? "Menyimpan…" : "Simpan produk"}
@@ -1204,17 +1243,18 @@ function ProductEditor({
           <button
             type="button"
             className="seller-editor-cancel"
-            onClick={done}
+            onClick={leaveEditor}
             disabled={busy}
           >
             Batal
           </button>
+          </div>
         </div>
       </form>
     </div>
   );
 }
-function Orders({ sid }: { sid: string }) {
+function Orders({ sid, canWrite }: { sid: string; canWrite: boolean }) {
   const initialQuery=new URLSearchParams(useLocation().search);
   const [rev, setRev] = useState(0),
     [selected, setSelected] = useState(initialQuery.get("order")||""),
@@ -1224,6 +1264,10 @@ function Orders({ sid }: { sid: string }) {
     [from, setFrom] = useState(""),
     [to, setTo] = useState("");
   const search=useDebounced(q);
+  const filtered = !!q || filter !== "all" || !!from || !!to;
+  function resetFilters() {
+    setQ(""); setFilter("all"); setFrom(""); setTo(""); setPage(1);
+  }
   const query = new URLSearchParams({
     status: filter,
     q:search,
@@ -1240,6 +1284,7 @@ function Orders({ sid }: { sid: string }) {
       <OrderDetail
         sid={sid}
         oid={selected}
+        canWrite={canWrite}
         done={() => {
           setSelected("");
           setRev((r) => r + 1);
@@ -1297,7 +1342,8 @@ function Orders({ sid }: { sid: string }) {
           />
         </label>
       </div>
-      <Notice error={error} />
+      <Notice error={error} retry={() => setRev(r => r + 1)} />
+      {filtered && <button type="button" className="seller-text-action sc-reset-filters" onClick={resetFilters}>Reset filter pesanan</button>}
       <div
         className="work-tabbar seller-order-tabs"
         aria-label="Filter pesanan"
@@ -1415,34 +1461,59 @@ function Orders({ sid }: { sid: string }) {
 function OrderDetail({
   sid,
   oid,
+  canWrite,
   done,
 }: {
   sid: string;
   oid: string;
+  canWrite: boolean;
   done: () => void;
 }) {
-  const [rev, setRev] = useState(0),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
-  const data = useData<{
+  const [data, setData] = useState<{
     order: Order;
     items: Item[];
     timeline: { action: string; created_at: string }[];
-  }>(`/api/merchant/stores/${sid}/orders/${oid}`, rev);
-  const o = data.value?.order;
+  } | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [shipmentReference, setShipmentReference] = useState("");
+  const orderPath = `/api/merchant/stores/${sid}/orders/${oid}`;
+  async function refresh(signal?: AbortSignal) {
+    setLoading(true);
+    setLoadError("");
+    try {
+      const detail = await api<NonNullable<typeof data>>(orderPath, "GET", undefined, {}, signal);
+      if (!signal?.aborted) setData(detail);
+    } catch (e) {
+      if (!signal?.aborted) setLoadError((e as Error).message);
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+    }
+  }
+  useEffect(() => {
+    const controller = new AbortController();
+    void refresh(controller.signal);
+    return () => controller.abort();
+  }, [orderPath]);
+  const o = data?.order;
+  const blocked = busy || loading || !!loadError;
   async function action(name: string, body: unknown) {
+    if (blocked || !canWrite) return;
     setBusy(true);
     setError("");
+    setMessage("");
     try {
-      await api(
-        `/api/merchant/stores/${sid}/orders/${oid}/${name}`,
-        "POST",
-        body,
-      );
-      setRev((r) => r + 1);
+      await api(orderPath + "/" + name, "POST", body);
+      setMessage("Perubahan pesanan disimpan.");
     } catch (e) {
-      setError((e as Error).message);
+      setError((e as Error).message + " Periksa status terbaru sebelum mengulangi.");
     } finally {
+      // A mutation response may be lost even if the server has committed it.
+      // Always fetch current status before enabling another mutation.
+      await refresh();
       setBusy(false);
     }
   }
@@ -1463,24 +1534,29 @@ function OrderDetail({
     : [];
   return (
     <>
-      <button className="back-link" onClick={done}>
+      <button className="back-link" onClick={done} disabled={busy}>
         ← Kembali ke pesanan
       </button>
-      <Notice error={data.error || error} />
+      {loading && <p className="sc-loading" role="status" aria-busy="true">{busy ? "Memeriksa status terbaru…" : "Memuat detail pesanan…"}</p>}
+      <Notice error={loadError ? loadError + (data ? " Status terakhir belum dapat diperbarui; tindakan sementara dikunci." : "") : ""} retry={() => void refresh()} />
+      <Notice error={error} />
+      {message && !loadError && !loading && <p className="sc-order-success" role="status">{message}</p>}
       {o && (
         <>
-          <h1>{o.order_number}</h1>
-          <button className="button" onClick={() => window.print()}>
-            Cetak ringkasan pesanan
-          </button>
-          <p>
-            {label(o.order_status)} · {label(o.payment_status)} ·{" "}
-            {label(o.fulfillment_status)}
-          </p>
+          <header className="workspace-heading sc-order-detail-heading">
+            <div>
+              <h1>{o.order_number}</h1>
+              <p>{new Date(o.created_at).toLocaleString("id-ID")}</p>
+              <div className="sc-order-status-tags">
+                <span>{label(o.order_status)}</span><span>{label(o.payment_status)}</span><span>{label(o.fulfillment_status)}</span>
+              </div>
+            </div>
+            <button className="button" onClick={() => window.print()}>Cetak ringkasan pesanan</button>
+          </header>
           <div className="live-detail-layout">
             <section className="work-section">
               <h2>Produk dipesan</h2>
-              {data.value?.items.map((i, n) => (
+              {data?.items.map((i, n) => (
                 <p key={n}>
                   {i.name_snapshot} · {i.variant_snapshot} × {i.quantity}
                   <strong>{rupiah(i.line_total_idr)}</strong>
@@ -1497,29 +1573,26 @@ function OrderDetail({
                 Total <strong>{rupiah(o.total_idr)}</strong>
               </p>
               <h2>Riwayat pesanan</h2>
-              <ol className="sc-order-timeline">{data.value?.timeline.map((t, i) => (
+              <ol className="sc-order-timeline">{data?.timeline.map((t, i) => (
                 <li key={i}><strong>{label(t.action)}</strong><small>{new Date(t.created_at).toLocaleString("id-ID")}</small></li>
               ))}</ol>
             </section>
             <section className="work-section">
               <h2>Pelanggan</h2>
-              <p>
-                {o.customer_name}
-                <br />
-                {o.contact_email}
-                <br />
-                {o.contact_phone}
-              </p>
-              <p>
-                {o.shipping_method === "pickup"
-                  ? "Ambil di toko"
-                  : o.address_json.address}
-              </p>
-              {o.payment_status !== "paid" && o.order_status === "pending" && (
+              <div className="sc-order-contact">
+                <strong>{o.customer_name}</strong>
+                {o.contact_email && <span>{o.contact_email}</span>}
+                {o.contact_phone && <span>{o.contact_phone}</span>}
+                <span>{o.shipping_method === "pickup" ? "Ambil di toko" : o.address_json.address}</span>
+                {o.shipment_reference && <span>Referensi pengiriman: {o.shipment_reference}</span>}
+              </div>
+              <h2>Tindakan pesanan</h2>
+              {!canWrite && <p className="sc-order-final">Akun ini hanya dapat melihat pesanan.</p>}
+              {canWrite && o.payment_status !== "paid" && o.order_status === "pending" && (
                 <>
                   <button
                     className="button button-dark"
-                    disabled={busy}
+                    disabled={blocked}
                     onClick={() => {
                       if (
                         window.confirm(
@@ -1532,18 +1605,16 @@ function OrderDetail({
                     Verifikasi pembayaran
                   </button>
                   <button
-                    disabled={busy}
-                    onClick={() =>
-                      action("payment", {
-                        decision: "rejected",
-                        note: "Bukti belum sesuai",
-                      })
-                    }
+                    disabled={blocked}
+                    onClick={() => {
+                      if (window.confirm("Tandai bukti pembayaran belum sesuai?"))
+                        void action("payment", { decision: "rejected", note: "Bukti belum sesuai" });
+                    }}
                   >
                     Pembayaran belum sesuai
                   </button>
                   <button
-                    disabled={busy}
+                    disabled={blocked}
                     onClick={() => {
                       if (window.confirm("Batalkan pesanan dan lepaskan stok?"))
                         action("cancel", {});
@@ -1553,22 +1624,24 @@ function OrderDetail({
                   </button>
                 </>
               )}
-              {o.payment_status === "paid" &&
+              {canWrite && o.payment_status === "paid" && next.includes("shipped") &&
+                <label className="sc-shipment-reference">Nomor resi / referensi (opsional)
+                  <input disabled={blocked} maxLength={120} value={shipmentReference} onChange={e => setShipmentReference(e.target.value)} placeholder="Nomor resi pengiriman" />
+                </label>}
+              {canWrite && o.payment_status === "paid" && !["canceled", "expired", "completed"].includes(o.order_status) &&
                 next.map((status) => (
                   <button
                     className="button button-dark"
                     key={status}
-                    disabled={busy}
-                    onClick={() =>
-                      action("fulfillment", {
+                    disabled={blocked}
+                    onClick={() => {
+                      if (["shipped", "delivered", "picked_up"].includes(status) &&
+                          !window.confirm(status === "shipped" ? "Pesanan sudah diserahkan untuk pengiriman?" : status === "picked_up" ? "Pelanggan sudah mengambil pesanan?" : "Pesanan sudah diterima pelanggan?")) return;
+                      void action("fulfillment", {
                         status,
-                        reference:
-                          status === "shipped"
-                            ? window.prompt("Nomor resi / referensi kirim") ||
-                              ""
-                            : "",
-                      })
-                    }
+                        reference: status === "shipped" ? shipmentReference.trim() : "",
+                      });
+                    }}
                   >
                     {
                       (
@@ -1583,6 +1656,8 @@ function OrderDetail({
                     }
                   </button>
                 ))}
+              {(o.order_status === "completed" || o.order_status === "canceled" || o.order_status === "expired") &&
+                <p className="sc-order-final">Tidak ada tindakan lanjutan. Status: {label(o.order_status)}.</p>}
             </section>
           </div>
         </>
@@ -1985,6 +2060,7 @@ function StoreSettings({
 }
 function Inventory({ sid }: { sid: string }) {
   const [view,setView]=useState("stock"),[q,setQ]=useState(""),[page,setPage]=useState(1);
+  const [rev,setRev] = useState(0);
   const search=useDebounced(q);
   const query=new URLSearchParams({view,q:search,page:String(page)});
   const { value, error, loading } = useData<{
@@ -1998,7 +2074,7 @@ function Inventory({ sid }: { sid: string }) {
       quantity_delta: number;
       created_at: string;
     }[];
-  }>(`/api/merchant/stores/${sid}/inventory?${query}`);
+  }>(`/api/merchant/stores/${sid}/inventory?${query}`, rev);
   return (
     <>
       <div className="seller-page-heading">
@@ -2014,13 +2090,13 @@ function Inventory({ sid }: { sid: string }) {
         <button className={view==="history"?"active":""} aria-pressed={view==="history"} onClick={()=>{setView("history");setPage(1)}}>Riwayat stok</button>
       </div>
       <div className="sc-filter-panel"><label className="seller-search">Cari produk atau SKU<input type="search" value={q} onChange={e=>{setQ(e.target.value);setPage(1)}} placeholder="Nama, SKU, atau varian"/></label><Link className="seller-inline-button" to={sellerPath("/app/products")}>Kelola stok produk <Icon name="arrow-up-right" size={16}/></Link></div>
-      <Notice error={error} />
+      <Notice error={error} retry={() => setRev(r=>r+1)} />
       {view==="stock"?<section className="work-section sc-stock-list">
         <div className="sc-stock-head"><span>Produk / SKU</span><span>Total</span><span>Dipesan</span><span>Tersedia</span></div>
-        {value?.stock?.map(v=><article key={v.id}><div><strong>{v.name}</strong><small>{v.option_label} · {v.sku}</small></div><span><small>Total</small>{v.stock_qty}</span><span><small>Dipesan</small>{v.reserved_qty}</span><span className={Number(v.available_stock)<=Number(v.low_stock_threshold)?"sc-stock-low":""}><small>Tersedia</small>{v.available_stock}</span></article>)}
+        {value?.stock?.map(v=><article key={v.id}><div><strong>{v.name}</strong><small>{v.option_label} · {v.sku}</small><Link className="sc-stock-edit" to={sellerPath("/app/products?q="+encodeURIComponent(v.sku))}>Kelola produk <Icon name="arrow-up-right" size={13}/></Link></div><span><small>Total</small>{v.stock_qty}</span><span><small>Dipesan</small>{v.reserved_qty}</span><span className={Number(v.available_stock)<=Number(v.low_stock_threshold)?"sc-stock-low":""}><small>Tersedia</small>{v.available_stock}</span></article>)}
         {loading&&<p className="sc-loading" aria-busy="true">Memuat persediaan…</p>}
-        {value&&!value.stock?.length&&<p className="sc-empty-note">{q?"Produk tidak ditemukan.":"Belum ada persediaan."}</p>}
-      </section>:value && !value.movements?.length ? (
+        {value&&!loading&&!error&&!value.stock?.length&&<p className="sc-empty-note">{q?"Produk tidak ditemukan.":"Belum ada persediaan."}</p>}
+      </section>:value && !loading && !error && !value.movements?.length ? (
         <section className="work-section seller-empty-state">
           <Icon name="box" size={25} />
           <strong>Belum ada riwayat stok</strong>
@@ -2052,7 +2128,7 @@ function Inventory({ sid }: { sid: string }) {
               </strong>
             </article>
           ))}
-          {!value && (
+          {loading && (
             <p className="seller-list-loading" aria-busy="true">
               Memuat riwayat stok…
             </p>

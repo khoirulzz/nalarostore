@@ -1,5 +1,11 @@
 import { normalizePlanCode } from "../../shared/plans";
 import { AdminStore, AdminModal } from "./AdminStore";
+import {
+  AdminQueueControls,
+  AdminQueuePages,
+  useAdminQueue,
+  type QueueFilter,
+} from "./AdminQueue";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { signOut } from "firebase/auth";
@@ -52,6 +58,40 @@ type Lead = {
   delivery_status: string;
   store_id?: string | null;
 };
+const queueFilters: Record<
+  "stores" | "invoices" | "leads" | "outbox",
+  QueueFilter[]
+> = {
+  stores: ["draft", "published", "paused", "suspended"].map((value) => ({
+    value,
+    label: label(value),
+  })),
+  invoices: [
+    { value: "attention", label: "Perlu verifikasi" },
+    ...["unpaid", "overdue", "paid", "void", "draft"].map((value) => ({
+      value,
+      label: label(value),
+    })),
+  ],
+  leads: [
+    { value: "attention", label: "Perlu ditinjau" },
+    ...["new", "reviewing", "quoted", "accepted", "declined", "closed"].map(
+      (value) => ({ value, label: label(value) }),
+    ),
+  ],
+  outbox: [
+    { value: "failed", label: "Gagal" },
+    { value: "pending", label: "Dalam antrean" },
+    { value: "processing", label: "Sedang diproses" },
+  ],
+};
+const deliveryLabel = (status: string) =>
+  ({
+    pending: "Dalam antrean",
+    processing: "Sedang diproses",
+    failed: "Gagal",
+    sent: "Terkirim",
+  })[status] || label(status);
 export function Admin() {
   return (
     <RequireAuth admin>
@@ -110,7 +150,24 @@ function AdminPanel() {
         created_at: string;
         store_name?: string | null;
       }[];
-    }>(tab === "outbox" ? "/api/admin/outbox" : null, rev);
+    }>(tab === "outbox" ? "/api/admin/outbox" : null, rev),
+    capabilities = useData<{ email: boolean }>(
+      tab === "outbox" || (tab === "overview" && !storeId)
+        ? "/api/public/capabilities"
+        : null,
+      rev,
+    );
+  const emailConfigured =
+    capabilities.value?.email === true &&
+    !capabilities.error &&
+    !capabilities.loading;
+  const emailMissing =
+    capabilities.value?.email === false &&
+    !capabilities.error &&
+    !capabilities.loading;
+  const activePublicPlans = plans.value?.plans.filter(
+    (p) => p.status === "active" && p.is_public && p.prices.length > 0,
+  ).length;
   function openAction(kind: AdminAction["kind"], id: string) {
     setAction({ kind, id });
     setPilotDays("7");
@@ -118,7 +175,7 @@ function AdminPanel() {
     setActionMessage("");
   }
   async function submitAction() {
-    if (!action || actionBusy) return;
+    if (!action || actionBusy || !canChangeOverview) return;
     let endpoint = "";
     let payload: { days?: number; months?: number; verified?: boolean } = {};
     if (action.kind === "pilot") {
@@ -209,31 +266,44 @@ function AdminPanel() {
         : tab === "leads"
           ? leads.loading || Boolean(lead && overview.loading)
           : tab === "outbox" && outbox.loading;
-  const filteredStores = overview.value?.stores.filter((store) =>
-    [
+  const match = (fields: (string | null | undefined)[]) =>
+    fields.join(" ").toLowerCase().includes(search.toLowerCase().trim());
+  const storeQueue = useAdminQueue(overview.value?.stores, search, (store) =>
+    match([
       store.name,
       store.slug,
       store.status,
       label(store.status),
-      store.owner_email || "",
-      store.plan_name || "",
-    ]
-      .join(" ")
-      .toLowerCase()
-      .includes(search.toLowerCase().trim()),
+      store.owner_email,
+      store.plan_name,
+    ]),
   );
-  const filteredInvoices = overview.value?.invoices.filter((invoice) =>
-    [
-      invoice.invoice_number,
-      invoice.status,
-      label(invoice.status),
-      storesById.get(invoice.store_id || "")?.name || "",
-      storesById.get(invoice.store_id || "")?.slug || "",
-      storesById.get(invoice.store_id || "")?.owner_email || "",
-    ]
-      .join(" ")
-      .toLowerCase()
-      .includes(search.toLowerCase().trim()),
+  const invoiceQueue = useAdminQueue(
+    overview.value?.invoices,
+    search,
+    (invoice) => {
+      const store = storesById.get(invoice.store_id || "");
+      return match([
+        invoice.invoice_number,
+        invoice.status,
+        label(invoice.status),
+        store?.name,
+        store?.slug,
+        store?.owner_email,
+      ]);
+    },
+  );
+  const leadQueue = useAdminQueue(leads.value?.leads, search, (item) =>
+    match([
+      item.business_name,
+      item.contact_name,
+      item.contact_email,
+      item.contact_phone,
+      label(item.status),
+    ]),
+  );
+  const outboxQueue = useAdminQueue(outbox.value?.events, search, (item) =>
+    match([item.store_name, item.topic, deliveryLabel(item.status)]),
   );
   function changeTab(key: string) {
     setTab(key);
@@ -241,6 +311,10 @@ function AdminPanel() {
     setLead(null);
     setError("");
     setSearch("");
+    storeQueue.filter("all");
+    invoiceQueue.filter("all");
+    leadQueue.filter("all");
+    outboxQueue.filter("all");
     setActionMessage("");
   }
   async function logout() {
@@ -316,7 +390,13 @@ function AdminPanel() {
               className="admin-refresh"
               title="Muat ulang data"
               aria-label="Muat ulang data"
-              disabled={dataLoading || editing !== false || Boolean(lead)}
+              disabled={
+                dataLoading ||
+                editing !== false ||
+                Boolean(lead) ||
+                actionBusy ||
+                retrying !== null
+              }
               onClick={() => {
                 setActionMessage("");
                 setError("");
@@ -426,6 +506,19 @@ function AdminPanel() {
                 />
               </label>
             </div>
+            <nav
+              className="admin-overview-jump"
+              aria-label="Pintasan operasional"
+            >
+              <a href="#admin-stores-heading">Daftar toko</a>
+              <a
+                href="#admin-invoices-heading"
+                onClick={() => invoiceQueue.filter("attention")}
+              >
+                Tagihan menunggu ({unpaidCount ?? "—"})
+              </a>
+              <a href="#admin-delivery-heading">Pengiriman email</a>
+            </nav>
             <section
               className="admin-panel"
               aria-labelledby="admin-stores-heading"
@@ -435,11 +528,16 @@ function AdminPanel() {
                   <Icon name="box" size={19} />
                   <h3 id="admin-stores-heading">Toko terdaftar</h3>
                 </div>
-                <span>{filteredStores?.length ?? "—"} toko</span>
+                <span>{storeQueue.total} toko</span>
               </header>
-              {filteredStores?.length ? (
+              <AdminQueueControls
+                name="toko"
+                filters={queueFilters.stores}
+                queue={storeQueue}
+              />
+              {storeQueue.visible.length ? (
                 <div className="admin-records">
-                  {filteredStores.map((store) => (
+                  {storeQueue.visible.map((store) => (
                     <article className="admin-record" key={store.id}>
                       <div className="admin-record-main">
                         <div className="admin-record-identity">
@@ -512,17 +610,18 @@ function AdminPanel() {
                 <div className="admin-empty">
                   <Icon name="box" size={27} />
                   <strong>
-                    {search
+                    {search.trim() || storeQueue.status !== "all"
                       ? "Tidak ada toko yang cocok"
                       : "Belum ada toko terdaftar"}
                   </strong>
                   <p>
-                    {search
-                      ? "Coba nama atau slug lain."
+                    {search.trim() || storeQueue.status !== "all"
+                      ? "Ubah kata pencarian atau filter status."
                       : "Toko yang dibuat seller akan muncul dan bisa dikelola di sini."}
                   </p>
                 </div>
               )}
+              <AdminQueuePages name="toko" queue={storeQueue} />
             </section>
             <section
               className="admin-panel"
@@ -533,7 +632,7 @@ function AdminPanel() {
                   <Icon name="credit-card" size={19} />
                   <h3 id="admin-invoices-heading">Invoice langganan</h3>
                 </div>
-                <span>{filteredInvoices?.length ?? "—"} invoice</span>
+                <span>{invoiceQueue.total} invoice</span>
               </header>
               {overview.value.invoices.length === 200 && (
                 <p className="admin-list-note">
@@ -541,9 +640,14 @@ function AdminPanel() {
                   diprioritaskan.
                 </p>
               )}
-              {filteredInvoices?.length ? (
+              <AdminQueueControls
+                name="invoice"
+                filters={queueFilters.invoices}
+                queue={invoiceQueue}
+              />
+              {invoiceQueue.visible.length ? (
                 <div className="admin-records">
-                  {filteredInvoices.map((invoice) => (
+                  {invoiceQueue.visible.map((invoice) => (
                     <article className="admin-record" key={invoice.id}>
                       <div className="admin-record-main">
                         <div className="admin-record-identity">
@@ -589,17 +693,18 @@ function AdminPanel() {
                 <div className="admin-empty">
                   <Icon name="file" size={27} />
                   <strong>
-                    {search
+                    {search.trim() || invoiceQueue.status !== "all"
                       ? "Invoice tidak ditemukan"
                       : "Belum ada invoice langganan"}
                   </strong>
                   <p>
-                    {search
-                      ? "Ubah kata pencarianmu."
+                    {search.trim() || invoiceQueue.status !== "all"
+                      ? "Ubah kata pencarian atau filter status."
                       : "Tagihan berlangganan akan terlihat setelah dibuat."}
                   </p>
                 </div>
               )}
+              <AdminQueuePages name="invoice" queue={invoiceQueue} />
             </section>
             <section
               className="admin-panel"
@@ -611,11 +716,29 @@ function AdminPanel() {
                   <h3 id="admin-delivery-heading">Pengiriman email</h3>
                 </div>
               </header>
+              {emailMissing && (
+                <div className="admin-readiness-note">
+                  <strong>Pengiriman email belum dikonfigurasi</strong>
+                  <p>
+                    Notifikasi yang menunggu tetap di antrean sampai layanan
+                    pengiriman tersedia.
+                  </p>
+                  <button type="button" onClick={() => changeTab("outbox")}>
+                    Buka antrean
+                  </button>
+                </div>
+              )}
+              {capabilities.error && (
+                <p className="admin-list-note">
+                  Status layanan pengiriman belum dapat diperiksa. Segarkan
+                  untuk memuat ulang.
+                </p>
+              )}
               {overview.value?.outbox.length ? (
                 <div className="admin-delivery-stats">
                   {overview.value.outbox.map((o) => (
                     <div key={o.status}>
-                      <span>{label(o.status)}</span>
+                      <span>{deliveryLabel(o.status)}</span>
                       <strong>{o.count}</strong>
                     </div>
                   ))}
@@ -662,12 +785,34 @@ function AdminPanel() {
                   <p>Buat paket untuk mengatur harga dan akses toko.</p>
                 </div>
               )}
+              {plans.value && !plans.loading && !plans.error && (
+                <div
+                  className="admin-readiness-note"
+                  data-ready={Boolean(activePublicPlans)}
+                >
+                  <strong>
+                    {activePublicPlans
+                      ? `${activePublicPlans} paket publik aktif`
+                      : "Belum ada paket publik aktif"}
+                  </strong>
+                  <p>
+                    {activePublicPlans
+                      ? "Paket publik aktif dengan harga akan muncul di halaman penawaran. Paket internal hanya dapat diberikan oleh admin."
+                      : "Buat atau edit paket, tentukan harga bulanan atau tahunan, pilih status Aktif, lalu centang Tampilkan di halaman paket. Paket internal tetap dapat diberikan melalui Kelola toko."}
+                  </p>
+                </div>
+              )}
               <div className="plan-list" aria-busy={plans.loading}>
                 {plans.value?.plans.map((p) => (
                   <article key={p.id}>
                     <h2>{p.name}</h2>
                     <p>
-                      {label(p.status)} · {p.is_public ? "Publik" : "Internal"}
+                      {label(p.status)} ·{" "}
+                      {p.is_public
+                        ? p.status === "active" && p.prices.length
+                          ? "Publik"
+                          : "Publik, belum tampil"
+                        : "Internal"}
                     </p>
                     {p.prices.map((pr, i) => (
                       <p key={i}>
@@ -676,6 +821,7 @@ function AdminPanel() {
                     ))}
                     <button
                       className="button button-dark"
+                      disabled={plans.loading || Boolean(plans.error)}
                       onClick={() => setEditing(p)}
                     >
                       Edit paket
@@ -693,6 +839,35 @@ function AdminPanel() {
               Notifikasi gagal dapat dicoba ulang setelah konfigurasi pengiriman
               diperiksa.
             </p>
+            {emailMissing && (
+              <div className="admin-readiness-note" role="status">
+                <strong>Pengiriman email belum dikonfigurasi</strong>
+                <p>
+                  Notifikasi tidak akan terkirim hingga layanan pengiriman
+                  diaktifkan. Siapkan layanan, verifikasi pengirim, lalu
+                  segarkan halaman sebelum mencoba ulang.
+                </p>
+              </div>
+            )}
+            {!emailConfigured && !emailMissing && (
+              <div className="admin-readiness-note" role="status">
+                <strong>
+                  {capabilities.loading
+                    ? "Memeriksa layanan pengiriman…"
+                    : "Status layanan pengiriman belum diketahui"}
+                </strong>
+                <p>Coba muat ulang sebelum mengirim ulang notifikasi.</p>
+              </div>
+            )}
+            {!!emailConfigured && (
+              <div className="admin-readiness-note" data-ready="true">
+                <strong>Layanan pengiriman terpasang</strong>
+                <p>
+                  Periksa antrean dan hasil percobaan untuk memastikan email
+                  berhasil terkirim.
+                </p>
+              </div>
+            )}
             {!outbox.value && !outbox.error && (
               <div className="admin-panel admin-empty" role="status">
                 Memuat notifikasi…
@@ -712,7 +887,29 @@ function AdminPanel() {
             )}
             {!!outbox.value?.events.length && (
               <div className="admin-panel" aria-busy={outbox.loading}>
-                {outbox.value.events.map((event) => (
+                <AdminQueueControls
+                  name="notifikasi"
+                  filters={queueFilters.outbox}
+                  queue={outboxQueue}
+                >
+                  <label className="admin-search">
+                    <Icon name="search" size={18} />
+                    <input
+                      type="search"
+                      aria-label="Cari notifikasi"
+                      placeholder="Cari toko atau jenis notifikasi"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                    />
+                  </label>
+                </AdminQueueControls>
+                {!outboxQueue.visible.length && (
+                  <div className="admin-empty">
+                    <strong>Notifikasi tidak ditemukan</strong>
+                    <p>Ubah kata pencarian atau filter status.</p>
+                  </div>
+                )}
+                {outboxQueue.visible.map((event) => (
                   <article key={event.id} className="admin-record">
                     <div className="admin-record-main">
                       <div className="admin-record-identity">
@@ -740,7 +937,7 @@ function AdminPanel() {
                         className="admin-record-status"
                         data-status={event.status}
                       >
-                        {label(event.status)}
+                        {deliveryLabel(event.status)}
                       </span>
                     </div>
                     {event.status === "failed" && (
@@ -748,12 +945,13 @@ function AdminPanel() {
                         <button
                           type="button"
                           disabled={
+                            !emailConfigured ||
                             retrying !== null ||
                             outbox.loading ||
                             Boolean(outbox.error)
                           }
                           onClick={async () => {
-                            if (retrying) return;
+                            if (retrying || !emailConfigured) return;
                             setRetrying(event.id);
                             setError("");
                             setActionMessage("");
@@ -776,12 +974,15 @@ function AdminPanel() {
                         >
                           {retrying === event.id
                             ? "Memproses…"
-                            : "Coba kirim ulang"}
+                            : !emailConfigured
+                              ? "Pengiriman belum siap"
+                              : "Coba kirim ulang"}
                         </button>
                       </div>
                     )}
                   </article>
                 ))}
+                <AdminQueuePages name="notifikasi" queue={outboxQueue} />
               </div>
             )}
           </>
@@ -824,7 +1025,29 @@ function AdminPanel() {
               )}
               {!!leads.value?.leads.length && (
                 <div className="admin-panel" aria-busy={leads.loading}>
-                  {leads.value.leads.map((l) => (
+                  <AdminQueueControls
+                    name="pengajuan"
+                    filters={queueFilters.leads}
+                    queue={leadQueue}
+                  >
+                    <label className="admin-search">
+                      <Icon name="search" size={18} />
+                      <input
+                        type="search"
+                        aria-label="Cari pengajuan"
+                        value={search}
+                        placeholder="Cari usaha atau kontak"
+                        onChange={(e) => setSearch(e.target.value)}
+                      />
+                    </label>
+                  </AdminQueueControls>
+                  {!leadQueue.visible.length && (
+                    <div className="admin-empty">
+                      <strong>Pengajuan tidak ditemukan</strong>
+                      <p>Ubah kata pencarian atau filter status.</p>
+                    </div>
+                  )}
+                  {leadQueue.visible.map((l) => (
                     <article className="admin-record" key={l.id}>
                       <div className="admin-record-main">
                         <div className="admin-record-identity">
@@ -849,6 +1072,7 @@ function AdminPanel() {
                         <button
                           type="button"
                           className="admin-action-primary"
+                          disabled={leads.loading || Boolean(leads.error)}
                           onClick={() => setLead(l)}
                         >
                           Tinjau pengajuan
@@ -856,6 +1080,7 @@ function AdminPanel() {
                       </div>
                     </article>
                   ))}
+                  <AdminQueuePages name="pengajuan" queue={leadQueue} />
                 </div>
               )}
             </>
@@ -929,7 +1154,7 @@ function AdminPanel() {
               <button
                 type="submit"
                 className="admin-dialog-submit"
-                disabled={actionBusy}
+                disabled={actionBusy || !canChangeOverview}
               >
                 {actionBusy
                   ? "Memproses…"

@@ -140,10 +140,14 @@ export function QuickAddSheet({
   product: p,
   actions,
   close,
+  stockError = "",
+  refresh,
 }: {
   product: Product;
   actions: ProductActions;
   close: () => void;
+  stockError?: string;
+  refresh?: () => void;
 }) {
   const picker = useVariantSelection(p);
   const v = picker.variant, room = remaining(v, actions.lines);
@@ -167,6 +171,7 @@ export function QuickAddSheet({
       </div>
       <VariantOptions picker={picker} onChange={() => setQuantity(1)} />
       {v && <p className="sf-muted">SKU {v.sku}</p>}
+      {stockError && <div className="sf-stock-notice" role="alert"><p>Stok belum dapat diperbarui.</p><button type="button" onClick={refresh}>Coba lagi</button></div>}
       {v && room > 0 && <QuantityStepper name={p.name} value={quantity} max={room} change={setQuantity} />}
       <p className="sf-muted" role="status">
         {!v
@@ -178,7 +183,7 @@ export function QuickAddSheet({
       <button
         type="button"
         className="pdp-add"
-        disabled={!v || room < quantity}
+        disabled={!!stockError || !v || room < quantity}
         onClick={() => {
           if (v && actions.add(v, quantity)) close();
         }}
@@ -193,11 +198,15 @@ export function StoreProduct({
   actions,
   settings,
   onChat,
+  stockError = "",
+  refresh,
 }: {
   product: Product;
   actions: ProductActions;
   settings: Settings;
   onChat?: (p: Product) => void;
+  stockError?: string;
+  refresh?: () => void;
 }) {
   const navigate = useNavigate(),
     gallery = useRef<HTMLDivElement>(null);
@@ -216,8 +225,8 @@ export function StoreProduct({
     (g, i, all) => !!g.url && all.findIndex((x) => x.url === g.url) === i,
   );
   const canAdd =
-    !!v && room >= quantity && Number.isInteger(quantity) && quantity > 0;
-  const canBuy = !!v?.id && available(v) >= quantity && Number.isInteger(quantity) && quantity > 0;
+    !stockError && !!v && room >= quantity && Number.isInteger(quantity) && quantity > 0;
+  const canBuy = !stockError && !!v?.id && available(v) >= quantity && Number.isInteger(quantity) && quantity > 0;
   function selectPhoto(index: number) {
     setPhoto(index);
     gallery.current?.scrollTo({
@@ -342,7 +351,8 @@ export function StoreProduct({
             gallery.current?.scrollTo({ left: 0, behavior: "instant" });
           }} />
           {v && <p className="sf-muted">SKU {v.sku}</p>}
-          <p className="sf-availability">
+          {stockError && <div className="sf-stock-notice" role="alert"><p>Stok belum dapat diperbarui.</p><button type="button" onClick={refresh}>Coba lagi</button></div>}
+          <p className="sf-availability" role="status">
             {!v && picker.groups.length ? "Pilih opsi dari setiap kelompok" : stock > 0 ? (
               <>
                 <span className="sf-stock-dot" />
@@ -357,15 +367,15 @@ export function StoreProduct({
             <QuantityStepper
               name={p.name}
               value={quantity}
-              max={room}
+              max={available(v)}
               change={setQuantity}
             />
           </div>
           {stock > 0 && room < quantity && (
             <p className="sf-muted" role="status">
               {room
-                ? `Maksimal ${room} lagi dapat ditambahkan.`
-                : "Jumlah di keranjang sudah mencapai stok atau batas pembelian."}
+                ? `Maksimal ${room} lagi dapat ditambahkan ke keranjang. Gunakan Pesan sekarang untuk membeli terpisah.`
+                : "Keranjang sudah mencapai batas stok varian ini. Pesan sekarang tetap dapat digunakan untuk pesanan terpisah."}
             </p>
           )}
           <div className="sf-purchase-actions" aria-label="Aksi pembelian">

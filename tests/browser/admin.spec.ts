@@ -20,6 +20,9 @@ test("admin creates an internal package, previews drafts, manages access and del
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
     "Paket & harga",
   );
+  await expect(
+    page.getByText("Belum ada paket publik aktif", { exact: true }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Buat paket", exact: true }).click();
   await page
     .getByLabel("Nama paket", { exact: true })
@@ -56,6 +59,9 @@ test("admin creates an internal package, previews drafts, manages access and del
   await page.getByRole("button", { name: "Simpan paket", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Paket Bertumbuh", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("1 paket publik aktif", { exact: true }),
   ).toBeVisible();
   await page
     .locator(".admin-mobile-nav")
@@ -124,7 +130,35 @@ test("admin creates an internal package, previews drafts, manages access and del
   await page
     .getByLabel("Alasan penetapan")
     .fill("Program mitra internal untuk audit");
-  await page.getByRole("button", { name: "Terapkan paket pengganti" }).click();
+  const assign = page.getByRole("button", { name: "Terapkan paket pengganti" });
+  await assign.click();
+  const assignConfirm = page.getByRole("dialog", {
+    name: "Konfirmasi penggantian paket",
+  });
+  await expect(assignConfirm).toContainText("Program Mitra Khusus");
+  await expect(assignConfirm).toContainText("180 hari");
+  await expect(assignConfirm).toContainText(
+    "Program mitra internal untuk audit",
+  );
+  await assignConfirm
+    .getByRole("button", { name: "Batal", exact: true })
+    .click();
+  await expect(assign).toBeFocused();
+  await expect(page.getByLabel("Masa akses (hari)")).toHaveValue("180");
+  await assign.click();
+  // A failed request stays in the dialog, preserving the chosen package and reason.
+  await page.route("**/api/admin/stores/*/subscription", (route) =>
+    route.fulfill({
+      status: 503,
+      json: { error: "Server uji tidak tersedia" },
+    }),
+  );
+  await assignConfirm.getByRole("button", { name: "Ya, ganti paket" }).click();
+  await expect(assignConfirm.getByRole("alert")).toContainText(
+    "Server uji tidak tersedia",
+  );
+  await page.unroute("**/api/admin/stores/*/subscription");
+  await assignConfirm.getByRole("button", { name: "Ya, ganti paket" }).click();
   await expect(page.getByRole("status")).toHaveText("Perubahan tersimpan.");
   await page
     .getByRole("link", { name: "Kelola isi toko", exact: true })
@@ -187,6 +221,21 @@ test("admin creates an internal package, previews drafts, manages access and del
   await page
     .getByRole("button", { name: "Nonaktifkan toko", exact: true })
     .click();
+  const statusConfirm = page.getByRole("dialog", {
+    name: "Konfirmasi penonaktifan toko",
+  });
+  await expect(statusConfirm).toContainText("Toko Audit Admin");
+  await expect(statusConfirm).toContainText("Tinjauan ulang data toko");
+  await statusConfirm
+    .getByRole("button", { name: "Batal", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Nonaktifkan toko", exact: true }),
+  ).toBeFocused();
+  await page
+    .getByRole("button", { name: "Nonaktifkan toko", exact: true })
+    .click();
+  await statusConfirm.getByRole("button", { name: "Ya, nonaktifkan" }).click();
   await expect(
     page.getByRole("button", { name: "Aktifkan kembali sebagai Draft" }),
   ).toBeVisible();
@@ -379,4 +428,173 @@ test("admin distinguishes loading, failed requests and empty states; verifies bi
     ).status(),
   ).toBe(403);
   expect((await request.get("/api/admin/overview")).status()).toBe(401);
+});
+
+test("admin queues support focused filter, search, pagination and payment shortcut on narrow and wide screens", async ({
+  page,
+}) => {
+  const stores = Array.from({ length: 19 }, (_, i) => ({
+    id: `store-${i}`,
+    slug: `audit-${i}`,
+    name: `Warung Uji ${i}`,
+    owner_email: `seller${i}@local.test`,
+    status: i % 2 ? "published" : "draft",
+    plan_name: "Paket Uji",
+    pilot_until: null,
+  }));
+  const invoices = Array.from({ length: 12 }, (_, i) => ({
+    id: `invoice-${i}`,
+    invoice_number: `QA-INV-${i}`,
+    store_id: stores[i].id,
+    status: i % 3 ? "paid" : "unpaid",
+    amount_idr: 50000,
+    period_start: "2026-12-01T00:00:00Z",
+    period_end: "2027-01-01T00:00:00Z",
+  }));
+  await page.route("**/api/admin/overview", (route) =>
+    route.fulfill({
+      json: { stores, invoices, outbox: [], counts: { unpaid: 4, leads: 6 } },
+    }),
+  );
+  await page.goto("/login");
+  await page.getByRole("button", { name: "Masuk", exact: true }).click();
+  await page.getByLabel("Email", { exact: true }).fill("owner@local.test");
+  await page.getByLabel("Kata sandi", { exact: true }).fill("LocalTest123");
+  await page.getByRole("button", { name: "Masuk", exact: true }).click();
+  await expect(page).toHaveURL(/admin$/);
+  const storeRegion = page.getByRole("region", { name: "Toko terdaftar" });
+  const invoiceRegion = page.getByRole("region", { name: "Invoice langganan" });
+  await expect(storeRegion.locator(".admin-record")).toHaveCount(8);
+  await expect(storeRegion.getByRole("status")).toHaveText("19 dari 19 toko");
+  await storeRegion
+    .getByRole("button", { name: "Halaman berikutnya: toko" })
+    .click();
+  await expect(storeRegion.locator(".admin-record").first()).toContainText(
+    "Warung Uji 8",
+  );
+  await storeRegion
+    .getByRole("button", { name: "Halaman berikutnya: toko" })
+    .click();
+  await expect(storeRegion.locator(".admin-record")).toHaveCount(3);
+  await storeRegion.getByLabel("Status toko").selectOption("published");
+  await expect(storeRegion.getByRole("status")).toHaveText("9 dari 19 toko");
+  await expect(storeRegion.locator(".admin-record").first()).toContainText(
+    "Warung Uji 1",
+  );
+  await storeRegion
+    .getByRole("button", { name: "Halaman berikutnya: toko" })
+    .click();
+  await expect(storeRegion.locator(".admin-record")).toHaveCount(1);
+  await page
+    .getByRole("searchbox", { name: "Cari toko atau invoice" })
+    .fill("Warung Uji 3");
+  await expect(storeRegion.locator(".admin-record")).toHaveCount(1);
+  await expect(storeRegion.locator(".admin-record").first()).toContainText(
+    "Warung Uji 3",
+  );
+  await page
+    .getByRole("searchbox", { name: "Cari toko atau invoice" })
+    .fill("");
+  await expect(storeRegion.locator(".admin-record")).toHaveCount(8);
+  await page.getByRole("link", { name: "Tagihan menunggu (4)" }).click();
+  await expect(invoiceRegion.getByLabel("Status invoice")).toHaveValue(
+    "attention",
+  );
+  await expect(invoiceRegion.locator(".admin-record")).toHaveCount(4);
+  await expect(invoiceRegion.getByRole("status")).toHaveText(
+    "4 dari 12 invoice",
+  );
+
+  for (const width of [320, 390, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({ path: `test-results/admin-queues-${width}.png` });
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route("**/api/admin/outbox", (route) =>
+    route.fulfill({
+      json: {
+        events: [
+          {
+            id: "outbox-1",
+            topic: "email",
+            status: "failed",
+            attempts: 4,
+            store_name: "Warung Uji Alfa",
+            next_attempt_at: "2026-12-01",
+            created_at: "2026-12-01",
+          },
+          {
+            id: "outbox-2",
+            topic: "email",
+            status: "pending",
+            attempts: 0,
+            store_name: "Warung Uji Beta",
+            next_attempt_at: "2026-12-01",
+            created_at: "2026-12-01",
+          },
+        ],
+      },
+    }),
+  );
+  await page
+    .locator(".admin-mobile-nav")
+    .getByRole("button", { name: "Notifikasi", exact: true })
+    .click();
+  await page.getByLabel("Status notifikasi").selectOption("failed");
+  await expect(page.locator(".admin-record")).toHaveCount(1);
+  await expect(page.locator(".admin-record")).toContainText("Warung Uji Alfa");
+  await expect(
+    page.getByText("Pengiriman email belum dikonfigurasi", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Pengiriman belum siap" }),
+  ).toBeDisabled();
+  await page.getByRole("searchbox", { name: "Cari notifikasi" }).fill("Beta");
+  await expect(page.getByText("Notifikasi tidak ditemukan")).toBeVisible();
+
+  await page.route("**/api/admin/leads", (route) =>
+    route.fulfill({
+      json: {
+        leads: [
+          {
+            id: "lead-1",
+            business_name: "Usaha Alfa",
+            contact_name: "Kontak Alfa",
+            contact_email: "alfa@local.test",
+            contact_phone: "123456789",
+            project_brief: "[PENGAJUAN PROGRAM UMKM]",
+            status: "new",
+          },
+          {
+            id: "lead-2",
+            business_name: "Usaha Beta",
+            contact_name: "Kontak Beta",
+            contact_email: "beta@local.test",
+            contact_phone: "123456790",
+            project_brief: "Prospek",
+            status: "closed",
+          },
+        ],
+      },
+    }),
+  );
+  await page
+    .locator(".admin-mobile-nav")
+    .getByRole("button", { name: "Pengajuan", exact: true })
+    .click();
+  await page.getByLabel("Status pengajuan").selectOption("attention");
+  await expect(page.locator(".admin-record")).toHaveCount(1);
+  await expect(page.locator(".admin-record")).toContainText("Usaha Alfa");
+  await page.getByLabel("Status pengajuan").selectOption("all");
+  await page
+    .getByRole("searchbox", { name: "Cari pengajuan" })
+    .fill("beta@local.test");
+  await expect(page.locator(".admin-record")).toHaveCount(1);
+  await expect(page.locator(".admin-record")).toContainText("Usaha Beta");
 });

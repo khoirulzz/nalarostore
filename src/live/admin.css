@@ -122,3 +122,134 @@
     font-size: 24px;
   }
 }
+.admin-overview-jump {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.admin-overview-jump > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 9px 13px;
+  border: 1px solid #dce3d9;
+  background: #fff;
+  color: #355940;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.admin-overview-jump > a:hover {
+  background: #eef3ec;
+}
+.admin-panel-heading h3 {
+  scroll-margin-top: 90px;
+}
+.admin-queue-controls {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 24px;
+  border-bottom: 1px solid #eeefeb;
+  background: #fafbf9;
+}
+.admin-queue-status {
+  display: grid;
+  gap: 5px;
+  font: 650 11px sans-serif;
+  color: #4d5a4e;
+}
+.admin-queue-status select {
+  min-height: 44px;
+  max-width: 100%;
+  border: 1px solid #dde1d9;
+  border-radius: 8px;
+  padding: 7px 10px;
+  background: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  color: #243d2b;
+}
+.admin-queue-count {
+  color: #626b60;
+  margin: 0 0 12px auto;
+  font-size: 12px;
+}
+.admin-queue-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid #e3e5df;
+  padding: 12px 24px;
+  font-size: 12px;
+  color: #394438;
+}
+.admin-queue-pagination button {
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid #dce3d9;
+  background: #fff;
+  border-radius: 8px;
+  font: inherit;
+  font-weight: 700;
+  color: #355940;
+}
+.admin-queue-pagination button:disabled {
+  color: #788176;
+  background: #f3f4f1;
+}
+@media (max-width: 767px) {
+  .admin-queue-controls,
+  .admin-queue-pagination {
+    padding-inline: 16px;
+  }
+  .admin-queue-controls > .admin-search {
+    flex-basis: 100%;
+  }
+  .admin-queue-status {
+    min-width: min(100%, 145px);
+  }
+  .admin-overview-jump {
+    gap: 6px;
+  }
+  .admin-overview-jump > a {
+    padding-inline: 10px;
+  }
+}
+.admin-readiness-note {
+  margin: 12px 0 16px;
+  padding: 14px 16px;
+  background: #fff8e7;
+  color: #725118;
+  border: 1px solid #eddfb4;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.admin-panel > .admin-readiness-note {
+  margin: 12px 16px;
+}
+.admin-page .admin-readiness-note p {
+  margin: 5px 0 0;
+  color: inherit;
+  font-size: 12px;
+}
+.admin-readiness-note[data-ready="true"] {
+  background: #edf4eb;
+  color: #355940;
+  border-color: #d6e5d0;
+}
+.admin-readiness-note button {
+  min-height: 44px;
+  margin-top: 8px;
+  padding: 8px 12px;
+  border: 1px solid currentColor;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+}

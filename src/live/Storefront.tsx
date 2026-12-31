@@ -103,7 +103,7 @@ export function LiveStore({
     capabilities = useData<{
       liveCheckout: boolean;
       productChatAttachments?: boolean;
-    }>(demo ? null : "/api/public/capabilities");
+    }>(demo ? null : "/api/public/capabilities", revision);
   const shop = demo
     ? {
         value: { store: demo.store, settings: demo.settings },
@@ -382,7 +382,7 @@ export function LiveStore({
     );
   if ((shop.loading && !shop.value) || (catalog.loading && !catalog.value))
     return <StoreSkeleton product={path.startsWith("/product/")} />;
-  if (shop.error || catalog.error || !shop.value)
+  if (!shop.value || !catalog.value)
     return (
       <main className="auth-page">
         <h1>Toko belum tersedia.</h1>
@@ -415,7 +415,7 @@ export function LiveStore({
       data-pattern={String(look.options.pattern)}
       data-photo={look.options.photo}
       data-compact={String(look.options.compact)}
-      className={`storefront live-store sf-store ${demo ? "sf-demo-fashion" : ""} ${found ? "sf-has-buybar" : ""} ${path === "/cart" && items.length ? "sf-has-cartbar" : ""} ${notice ? "sf-has-toast" : ""} ${authOpen || searchOpen || quickProduct ? "sf-overlay-open" : ""}`}
+      className={`storefront live-store sf-store ${demo ? "sf-demo-fashion" : ""} ${found ? "sf-has-buybar" : ""} ${path === "/cart" && items.length ? "sf-has-cartbar" : ""} ${path === "/checkout" ? "sf-checkout-active" : ""} ${notice ? "sf-has-toast" : ""} ${authOpen || searchOpen || quickProduct ? "sf-overlay-open" : ""}`}
       style={
         {
           "--store-accent": look.accent,
@@ -531,6 +531,12 @@ export function LiveStore({
         </div>
       </header>
       <main id="store-content" tabIndex={-1}>
+        {(shop.error || catalog.error) && (
+          <div className="store-shell sf-stock-notice" role="alert">
+            <p>Informasi toko belum berhasil diperbarui.</p>
+            <button type="button" onClick={() => setRevision(value => value + 1)}>Coba lagi</button>
+          </div>
+        )}
         {path === "/" && (
           <div className="store-shell">
             <CategoryRail products={all} base={base} />
@@ -539,7 +545,15 @@ export function LiveStore({
         {demo && path === "/complete" ? (
           demo.completion
         ) : splitCatalog && cartIds && !cartDetail.value && ["/cart", "/checkout"].includes(path) ? (
-          <section className="store-shell store-section" role="status">{cartDetail.error || "Memeriksa stok keranjang…"}{cartDetail.error && <button type="button" onClick={() => setRevision(value => value + 1)}>Coba lagi</button>}</section>
+          <section className="store-shell store-section">
+            {cartDetail.error ? (
+              <div className="sf-retry-state" role="alert">
+                <h1>Keranjang belum dapat dimuat.</h1>
+                <p>Produkmu tetap tersimpan. Periksa koneksi lalu coba lagi.</p>
+                <button type="button" className="store-outline-button" onClick={() => setStockRevision(value => value + 1)}>Coba lagi</button>
+              </div>
+            ) : <p role="status">Memeriksa stok keranjang…</p>}
+          </section>
         ) : path === "/checkout" ? (
           <StoreCheckout
             key={endpoint + (direct ? ":" + (directSelection.line?.variant_id ?? "invalid") + ":" + (directSelection.line?.quantity ?? 0) : "")}
@@ -574,6 +588,8 @@ export function LiveStore({
               setNotice(null);
               navigate(base + "/track/" + raw);
             }}
+            stockLoading={!demo && (shop.loading || capabilities.loading || (!!cartIds && cartDetail.loading))}
+            stockError={!demo ? shop.error || capabilities.error || cartDetail.error : ""}
             refresh={() => setRevision((r) => r + 1)}
           />
         ) : path === "/cart" ? (
@@ -583,6 +599,9 @@ export function LiveStore({
             base={base}
             update={update}
             remove={remove}
+            stockLoading={splitCatalog && !!cartIds && cartDetail.loading}
+            stockError={splitCatalog ? cartDetail.error : ""}
+            refresh={() => setStockRevision(value => value + 1)}
             removeMissing={() =>
               commit(
                 linesRef.current.filter((l) =>
@@ -594,12 +613,21 @@ export function LiveStore({
         ) : path.startsWith("/product/") ? (
           splitCatalog && detail.loading && !detail.value ? (
             <section className="store-shell store-section" role="status">Memuat detail produk…</section>
+          ) : splitCatalog && detail.error && detail.error !== "Produk tidak ditemukan." && !detail.value ? (
+            <section className="store-shell store-section sf-retry-state" role="alert">
+              <h1>Detail produk belum dapat dimuat.</h1>
+              <p>Periksa koneksi lalu coba lagi.</p>
+              <button type="button" className="store-outline-button" onClick={() => setStockRevision(value => value + 1)}>Coba lagi</button>
+              <Link to={base + "/catalog"}>Kembali ke katalog</Link>
+            </section>
           ) : found ? (
             <StoreProduct
               key={found.id}
               product={found}
               actions={actions}
               settings={s}
+              stockError={splitCatalog ? detail.error : ""}
+              refresh={() => setStockRevision(value => value + 1)}
               onChat={preview ? undefined : askSeller}
             />
           ) : (
@@ -662,6 +690,20 @@ export function LiveStore({
           </section>
         )}
       </main>
+      {demo
+        ? demo.chat(chatRequest)
+        : !preview && (
+            <StoreChat
+              key={endpoint + ":" + (buyer?.uid || "guest")}
+              endpoint={endpoint}
+              accountURL={accountURL}
+              products={all}
+              request={chatRequest}
+              attachmentsEnabled={
+                capabilities.value?.productChatAttachments === true
+              }
+            />
+          )}
       <footer className="shop-end">
         {(s.opening_hours?.trim() ||
           s.pickup_enabled ||
@@ -752,20 +794,6 @@ export function LiveStore({
           </div>
         </div>
       </footer>
-      {demo
-        ? demo.chat(chatRequest)
-        : !preview && (
-            <StoreChat
-              key={endpoint + ":" + (buyer?.uid || "guest")}
-              endpoint={endpoint}
-              accountURL={accountURL}
-              products={all}
-              request={chatRequest}
-              attachmentsEnabled={
-                capabilities.value?.productChatAttachments === true
-              }
-            />
-          )}
       {notice && (
         <CartToast
           key={notice.id}
@@ -776,7 +804,12 @@ export function LiveStore({
       )}
       {quickProduct && splitCatalog && !quickDetail.value && (
         <StoreDialog title="Pilih produk" close={() => setQuickProduct(null)}>
-          <p role="status">{quickDetail.error || "Memuat pilihan produk…"}</p>
+          {quickDetail.error ? (
+            <div className="sf-retry-state" role="alert">
+              <p>Pilihan produk belum dapat dimuat.</p>
+              <button type="button" className="store-outline-button" onClick={() => setStockRevision(value => value + 1)}>Coba lagi</button>
+            </div>
+          ) : <p role="status">Memuat pilihan produk…</p>}
         </StoreDialog>
       )}
       {quickProduct && (!splitCatalog || quickDetail.value) && (
@@ -784,6 +817,8 @@ export function LiveStore({
           key={quickProduct.id}
           product={splitCatalog ? quickDetail.value!.product : all.find((p) => p.id === quickProduct.id) || quickProduct}
           actions={actions}
+          stockError={splitCatalog ? quickDetail.error : ""}
+          refresh={() => setStockRevision(value => value + 1)}
           close={() => setQuickProduct(null)}
         />
       )}
