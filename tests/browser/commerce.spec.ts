@@ -18,9 +18,7 @@ test("merchant → product → guest checkout → manual verification → comple
   await page.getByLabel("Nama toko").fill("Toko Browser");
   await page.getByLabel("Link toko").fill("toko browser");
   await expect(page.getByLabel("Link toko")).toHaveValue("toko-browser");
-  await expect(
-    page.getByText("nalaro.store/s/toko-browser"),
-  ).toBeVisible();
+  await expect(page.getByText("nalaro.store/s/toko-browser")).toBeVisible();
   await expect(
     page.getByText(/Invalid string: must match pattern/),
   ).toHaveCount(0);
@@ -34,21 +32,39 @@ test("merchant → product → guest checkout → manual verification → comple
     .click();
   // Change viewport without re-fetching the same merchant data sixteen times:
   // the test server intentionally rate-limits authenticated API requests.
-  for (const route of ["/app", "/app/chat", "/app/notifications", "/app/inventory", "/app/analytics", "/app/responsible"]) {
+  for (const route of [
+    "/app",
+    "/app/chat",
+    "/app/notifications",
+    "/app/inventory",
+    "/app/analytics",
+    "/app/responsible",
+  ]) {
     await page.goto(route);
-    await expect(page.locator(".workspace-current-store strong")).toHaveText("Toko Browser");
-    if (route === "/app") await expect(page.locator(".work-numbers > div")).toHaveCount(4);
+    await expect(page.locator(".workspace-current-store strong")).toHaveText(
+      "Toko Browser",
+    );
+    if (route === "/app")
+      await expect(page.locator(".work-numbers > div")).toHaveCount(4);
     if (route === "/app/analytics") {
-      await expect(page.locator(".analytics-stats .analytics-stat")).toHaveCount(6);
+      await expect(
+        page.locator(".analytics-stats .analytics-stat"),
+      ).toHaveCount(6);
       await expect(page.locator(".analytics-daily-row")).toHaveCount(0);
     }
     if (route === "/app/responsible") {
       await expect(page.locator(".responsible-form")).toBeVisible();
-      await expect(page.getByLabel("Nama lengkap", { exact: true })).toBeVisible();
+      await expect(
+        page.getByLabel("Nama lengkap", { exact: true }),
+      ).toBeVisible();
     }
     for (const width of [320, 390, 768, 1440]) {
       await page.setViewportSize({ width, height: 900 });
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+      ).toBe(true);
     }
   }
   await page.setViewportSize({ width: 390, height: 844 });
@@ -86,8 +102,17 @@ test("merchant → product → guest checkout → manual verification → comple
   await expect(page.locator(".seller-editor-back")).toBeVisible();
   await expect(page.getByLabel("Unggah foto utama")).toHaveCount(1);
   await expect(page.getByLabel("Unggah foto galeri")).toHaveCount(1);
-  const image = { name: "test-photo.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jqWQAAAAASUVORK5CYII=", "base64") };
-  await expect(page.getByRole("button", { name: "Tambah foto dari link" })).toHaveCount(0);
+  const image = {
+    name: "test-photo.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jqWQAAAAASUVORK5CYII=",
+      "base64",
+    ),
+  };
+  await expect(
+    page.getByRole("button", { name: "Tambah foto dari link" }),
+  ).toHaveCount(0);
   await page.getByLabel("Unggah foto galeri").setInputFiles(image);
   await expect(page.getByLabel("Ganti foto galeri 1")).toHaveCount(1);
   await page.getByRole("button", { name: "Hapus foto galeri 1" }).click();
@@ -97,7 +122,7 @@ test("merchant → product → guest checkout → manual verification → comple
   await page.getByLabel("Tambah pilihan Ukuran").fill("M");
   await page.getByLabel("Tambah pilihan Ukuran").press("Enter");
   await expect(page.locator(".vb-row")).toHaveCount(1);
-  page.once("dialog", dialog => dialog.accept());
+  page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Hapus kelompok Ukuran" }).click();
   await expect(page.locator(".vb-group")).toHaveCount(0);
   await page.locator(".vb-row-toggle").click();
@@ -107,11 +132,11 @@ test("merchant → product → guest checkout → manual verification → comple
     ),
   ).toBe(true);
   await page.getByLabel("Nama produk").fill("Kaos Browser");
-  await page.getByLabel("Kategori",{exact:true}).fill("Pakaian");
+  await page.getByLabel("Kategori", { exact: true }).fill("Pakaian");
   await page.getByLabel("Link produk").fill("kaos-browser");
   await page.getByLabel("Harga (Rp)", { exact: true }).fill("120000");
   await page.getByLabel("SKU", { exact: true }).fill("BROWSER-M");
-  await page.getByLabel("Stok fisik", {exact:true}).last().fill("5");
+  await page.getByLabel("Stok fisik", { exact: true }).last().fill("5");
   await page.getByLabel("Status produk").selectOption("active");
   await page.getByRole("button", { name: "Simpan produk" }).click();
   await expect(
@@ -143,7 +168,9 @@ test("merchant → product → guest checkout → manual verification → comple
   await expect(page.getByRole("button", { name: "Jeda toko" })).toBeVisible();
   await page.goto("/app/analytics");
   await expect(page.locator(".analytics-daily-row")).toHaveCount(1);
-  await expect(page.getByText(/Riwayat tersedia sejak toko dipublikasikan/)).toBeVisible();
+  await expect(
+    page.getByText(/Riwayat tersedia sejak toko dipublikasikan/),
+  ).toBeVisible();
   // Separate guest context proves checkout does not rely on merchant session.
   const guest = await context
     .browser()!
@@ -170,7 +197,7 @@ test("merchant → product → guest checkout → manual verification → comple
     page.getByRole("button", { name: "Siap diambil" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Siap diambil" }).click();
-  page.once("dialog", d => d.accept());
+  page.once("dialog", (d) => d.accept());
   await page.getByRole("button", { name: "Sudah diambil" }).click();
   await buyer.goto(track);
   await expect(
@@ -183,7 +210,9 @@ test("merchant → product → guest checkout → manual verification → comple
   await page.getByRole("button", { name: "Jeda toko", exact: true }).click();
   const pauseDialog = page.getByRole("dialog", { name: "Jeda toko?" });
   await expect(pauseDialog).toBeVisible();
-  await pauseDialog.getByRole("button", { name: "Jeda toko", exact: true }).click();
+  await pauseDialog
+    .getByRole("button", { name: "Jeda toko", exact: true })
+    .click();
   await expect(pauseDialog).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Terbitkan toko" }),
@@ -347,7 +376,10 @@ test("owner activates and ends the six-month UMKM access", async ({ page }) => {
   );
   await page.getByRole("button", { name: "Aktifkan akses" }).click();
   const activationResponse = await activation;
-  expect(activationResponse.ok(), `Activation HTTP ${activationResponse.status()}: ${await activationResponse.text()}`).toBe(true);
+  expect(
+    activationResponse.ok(),
+    `Activation HTTP ${activationResponse.status()}: ${await activationResponse.text()}`,
+  ).toBe(true);
   await expect(row.getByText(/Pilot sampai/)).toBeVisible();
   await row.getByRole("button", { name: "Atur pilot" }).click();
   await page.getByLabel("Lama pilot (hari)").fill("0");
@@ -356,7 +388,10 @@ test("owner activates and ends the six-month UMKM access", async ({ page }) => {
   );
   await page.getByRole("button", { name: "Simpan perubahan" }).click();
   const endingResponse = await ending;
-  expect(endingResponse.ok(), `Ending HTTP ${endingResponse.status()}: ${await endingResponse.text()}`).toBe(true);
+  expect(
+    endingResponse.ok(),
+    `Ending HTTP ${endingResponse.status()}: ${await endingResponse.text()}`,
+  ).toBe(true);
   await expect(row.getByText(/Pilot sampai/)).toHaveCount(0);
 });
 
@@ -402,8 +437,11 @@ test("Seller Center motion fits phones and desktop, respects reduced motion and 
       ),
     ).toBe(true);
     await expect(
-      section.getByRole("link", { name: /Dapatkan app Android/ }),
-    ).toHaveAttribute("href", /^https:\/\/wa\.me\/6285771298582\?text=/);
+      section.getByRole("link", { name: /Unduh APK Android/ }),
+    ).toHaveAttribute(
+      "href",
+      /^https:\/\/downloads\.nalaro\.store\/seller-center\/26\.0\.2\.2\/Nalaro-Seller-Center-26\.0\.2\.2-universal-release\.apk$/,
+    );
     await expect(
       section.getByRole("link", { name: /Daftar lewat web/ }),
     ).toHaveAttribute("href", "/register");
@@ -424,7 +462,9 @@ test("Seller Center motion fits phones and desktop, respects reduced motion and 
   }
 });
 
-test("Seller Center automatically plays the updated orders, catalog and buyer chat scenes", async ({ page }) => {
+test("Seller Center automatically plays the updated orders, catalog and buyer chat scenes", async ({
+  page,
+}) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.setViewportSize({ width: 390, height: 900 });
   await page.goto("/");
@@ -444,4 +484,3 @@ test("Seller Center automatically plays the updated orders, catalog and buyer ch
   }
   await expect(section.getByRole("button")).toHaveCount(0);
 });
-

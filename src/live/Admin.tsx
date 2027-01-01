@@ -8,8 +8,7 @@ import {
 } from "./AdminQueue";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { signOut } from "firebase/auth";
-import { requireFirebase } from "../lib/firebase";
+import { requireFirebase, signOutWithPush } from "../lib/firebase";
 import "./admin.css";
 import { RequireAuth } from "./Auth";
 import { Icon, type IconName } from "../components/Icon";
@@ -322,7 +321,7 @@ function AdminPanel() {
     setSigningOut(true);
     setError("");
     try {
-      await signOut(requireFirebase());
+      await signOutWithPush(requireFirebase());
       navigate("/login", { replace: true });
     } catch (e) {
       setError((e as Error).message);

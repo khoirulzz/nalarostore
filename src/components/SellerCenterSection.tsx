@@ -2,13 +2,24 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Icon } from "./Icon";
 import "./seller-center.css";
+import {
+  apkLabel,
+  apkUrl,
+  detectAndroidAbi,
+  releaseDownloads,
+  SELLER_RELEASE_MANIFEST,
+  SELLER_RELEASE_VERSION,
+  universalDownload,
+  type SellerABI,
+  type SellerDownload,
+} from "./seller-downloads";
 
 const Motion = lazy(() =>
   import("./SellerCenterMotion").then((m) => ({
     default: m.SellerCenterMotion,
   })),
 );
-export const SELLER_APP_URL = `https://wa.me/6285771298582?text=${encodeURIComponent("Halo Nalaro, saya ingin mencoba Nalaro Seller Center untuk Android. Boleh minta link APK beta dan panduan mendaftar dari aplikasi?")}`;
+export const SELLER_APP_URL = apkUrl("universal");
 
 function MotionPlaceholder() {
   return (
@@ -26,6 +37,31 @@ function MotionPlaceholder() {
 export function SellerCenterSection() {
   const visual = useRef<HTMLElement>(null);
   const [load, setLoad] = useState(false);
+  const [files, setFiles] = useState<SellerDownload[]>([universalDownload]);
+  const [detected, setDetected] = useState<SellerABI>("universal");
+  const preferred =
+    files.find((file) => file.abi === detected) ?? universalDownload;
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    Promise.allSettled([
+      fetch(SELLER_RELEASE_MANIFEST, {
+        signal: controller.signal,
+        credentials: "omit",
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (active) setFiles(releaseDownloads(data));
+        }),
+      detectAndroidAbi(navigator).then((abi) => {
+        if (active) setDetected(abi);
+      }),
+    ]);
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, []);
   useEffect(() => {
     const observer = new IntersectionObserver(
       ([entry]) => {
@@ -47,12 +83,11 @@ export function SellerCenterSection() {
     >
       <div className="shell seller-center-layout">
         <div className="seller-center-copy">
-          <h2 id="seller-center-title">
-            Kelola tokomu dari mana saja.
-          </h2>
+          <h2 id="seller-center-title">Kelola tokomu dari mana saja.</h2>
           <p className="seller-center-intro">Nalaro Seller Center</p>
           <p>
-            Cek pesanan, perbarui produk, dan atur stok lewat Nalaro Seller Center untuk Android atau dashboard web, termasuk di iPhone.
+            Cek pesanan, perbarui produk, dan atur stok lewat Nalaro Seller
+            Center untuk Android atau dashboard web, termasuk di iPhone.
           </p>
           <ul className="seller-center-benefits">
             <li>
@@ -71,20 +106,38 @@ export function SellerCenterSection() {
           <div className="seller-center-actions">
             <a
               className="button seller-app-button"
-              href={SELLER_APP_URL}
-              target="_blank"
-              rel="noopener noreferrer"
+              href={apkUrl(preferred.abi)}
             >
-              Dapatkan app Android <Icon name="arrow-up-right" size={19} />
+              Unduh APK Android <Icon name="arrow-up-right" size={19} />
             </a>
             <Link to="/register" className="seller-web-link">
               Daftar lewat web <Icon name="arrow-right" size={17} />
             </Link>
           </div>
           <p className="seller-center-availability">
-            Versi beta untuk Android. Minta link APK dan panduan instalasi lewat
-            WhatsApp Nalaro.
+            Versi {SELLER_RELEASE_VERSION} · {apkLabel(preferred)}
+            {preferred.abi !== "universal" ? " · Rekomendasi perangkat" : ""}
+            <br />
+            Jika instalasi ditolak, gunakan versi universal.
           </p>
+          {files.length > 1 && (
+            <details className="seller-download-options">
+              <summary>Pilih versi APK lain</summary>
+              <ul>
+                {files.map((file) => (
+                  <li key={file.abi}>
+                    <a href={apkUrl(file.abi)}>
+                      {apkLabel(file)} <Icon name="arrow-up-right" size={14} />
+                    </a>
+                  </li>
+                ))}
+              </ul>
+              <p>
+                Perkiraan perangkat dari browser bisa tidak tepat. Jika ragu,
+                pilih Universal.
+              </p>
+            </details>
+          )}
         </div>
         <figure
           ref={visual}

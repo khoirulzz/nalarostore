@@ -4,6 +4,7 @@ import {
   getAuth,
   browserLocalPersistence,
   setPersistence,
+  signOut,
   type Auth,
   type PasswordValidationStatus,
 } from "firebase/auth";
@@ -49,6 +50,16 @@ export function requireFirebase() {
       "Konfigurasi Firebase belum diisi. Lengkapi .env.local untuk masuk.",
     );
   return auth;
+}
+/** Revoke this browser's push installation with the active account before
+ * changing Firebase identity. Local SW gate is disabled even if offline. */
+export async function preparePushIdentityChange() {
+  try { await (await import("./web-push")).prepareWebPushSignOut(); }
+  catch { /* do not trap the user in a session if push is unsupported */ }
+}
+export async function signOutWithPush(a: Auth) {
+  await preparePushIdentityChange();
+  await signOut(a);
 }
 export async function authorizationHeaders(): Promise<Record<string, string>> {
   await authReady;

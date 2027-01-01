@@ -1,15 +1,13 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Icon } from "../components/Icon";
-import {
-  onIdTokenChanged,
-  signOut,
-  type User as FirebaseUser,
-} from "firebase/auth";
-import { auth, requireFirebase } from "../lib/firebase";
+import { onIdTokenChanged, type User as FirebaseUser } from "firebase/auth";
+import { auth, requireFirebase, signOutWithPush } from "../lib/firebase";
 import { RequireAuth } from "./Auth";
 import { api, useData, rupiah, label, type Order, type Item } from "./api";
 import { Conversations } from "./Engagement";
+import { BrowserPushSettings } from "./PushSettings";
+import { validPushResourceId } from "../lib/push-contract";
 
 export function useBuyerSession() {
   const [user, setUser] = useState<FirebaseUser | null>(
@@ -38,7 +36,6 @@ export function CheckoutAccount({
   const user = useBuyerSession();
   return (
     <CheckoutIdentity
-      key={user?.uid || "guest"}
       user={user}
       onAddress={onAddress}
       onSignIn={onSignIn}
@@ -57,9 +54,6 @@ function CheckoutIdentity({
   onSignIn?: () => void;
   platform: boolean;
 }) {
-  const addresses = useData<{ addresses: Address[] }>(
-    platform && user?.emailVerified ? "/api/customer/addresses" : null,
-  );
   const accountURL = window.location.pathname.startsWith("/s/")
     ? "/account"
     : new URL(
@@ -79,7 +73,12 @@ function CheckoutIdentity({
           Login opsional. Kamu tetap bisa menyelesaikan pesanan sebagai tamu.
         </p>
         {onSignIn && platform ? (
-          <button type="button" data-focus-key="checkout-account" className="sf-text-button" onClick={onSignIn}>
+          <button
+            type="button"
+            data-focus-key="checkout-account"
+            className="sf-text-button"
+            onClick={onSignIn}
+          >
             {user ? "Kelola akun" : "Masuk / daftar"}
           </button>
         ) : (
@@ -94,39 +93,60 @@ function CheckoutIdentity({
           </p>
         )}
         {platform && user && (
-          <button type="button" onClick={() => void signOut(requireFirebase())}>
+          <button
+            type="button"
+            onClick={() => void signOutWithPush(requireFirebase())}
+          >
             Lanjut sebagai tamu
           </button>
         )}
-        {!!addresses.value?.addresses.length && (
-          <label>
-            Gunakan alamat tersimpan
-            <select
-              defaultValue=""
-              onChange={(e) => {
-                const a = addresses.value?.addresses.find(
-                  (a) => a.id === e.target.value,
-                );
-                if (a) onAddress(a);
-              }}
-            >
-              <option value="">Pilih alamat</option>
-              {addresses.value.addresses.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.label} · {a.recipient_name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        {addresses.error && (
-          <p role="alert">
-            Alamat tersimpan belum dapat dimuat. Kamu bisa mengisi alamat secara
-            manual.
-          </p>
+        {platform && user?.emailVerified && (
+          <CheckoutAddresses key={user.uid} onAddress={onAddress} />
         )}
       </div>
     </section>
+  );
+}
+// Keep the checkout sign-in button mounted while Firebase updates the user;
+// isolate address data by account so focus survives without stale addresses.
+function CheckoutAddresses({
+  onAddress,
+}: {
+  onAddress: (address: Address) => void;
+}) {
+  const addresses = useData<{ addresses: Address[] }>(
+    "/api/customer/addresses",
+  );
+  return (
+    <>
+      {!!addresses.value?.addresses.length && (
+        <label>
+          Gunakan alamat tersimpan
+          <select
+            defaultValue=""
+            onChange={(e) => {
+              const a = addresses.value?.addresses.find(
+                (a) => a.id === e.target.value,
+              );
+              if (a) onAddress(a);
+            }}
+          >
+            <option value="">Pilih alamat</option>
+            {addresses.value.addresses.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.label} · {a.recipient_name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {addresses.error && (
+        <p role="alert">
+          Alamat tersimpan belum dapat dimuat. Kamu bisa mengisi alamat secara
+          manual.
+        </p>
+      )}
+    </>
   );
 }
 export function BuyerAccount() {
@@ -138,12 +158,20 @@ export function BuyerAccount() {
 }
 function Account() {
   const user = useBuyerSession();
-  const [tab, setTab] = useState("orders"),
-    [revision, setRevision] = useState(0),
+  const [search, setSearch] = useSearchParams();
+  const requestedTab = search.get("tab");
+  const tab = requestedTab && ["orders", "chat", "notifications", "addresses", "profile"].includes(requestedTab)
+    ? requestedTab : "orders";
+  const [revision, setRevision] = useState(0),
+    [signingOut, setSigningOut] = useState(false),
     [page, setPage] = useState(1),
     [error, setError] = useState(""),
-    [busy, setBusy] = useState(false),
-    [detail, setDetail] = useState("");
+    [busy, setBusy] = useState(false);
+  const requestedOrder = search.get("order");
+  const detail = tab === "orders" && validPushResourceId(requestedOrder) ? requestedOrder : "";
+  function setDetail(id: string) {
+    setSearch(validPushResourceId(id) ? {tab:"orders", order:id} : {});
+  }
   const profile = useData<{
     profile: { full_name: string; contact_phone: string } | null;
   }>("/api/customer/profile", revision);
@@ -159,6 +187,17 @@ function Account() {
     order: Order & { store_name: string };
     items: Item[];
   }>(detail ? "/api/customer/orders/" + detail : null);
+  function setTab(key: string) {
+    setSearch(key === "orders" ? {} : { tab: key });
+  }
+  async function logout() {
+    if (signingOut) return;
+    setSigningOut(true);
+    setError("");
+    try { await signOutWithPush(requireFirebase()); }
+    catch { setError("Belum dapat keluar. Coba lagi."); }
+    finally { setSigningOut(false); }
+  }
   async function mutate(path: string, method: string, payload?: unknown) {
     setBusy(true);
     setError("");
@@ -200,7 +239,7 @@ function Account() {
       <header className="workspace-topbar buyer-topbar">
         <Link to="/" className="buyer-back-home"><Icon name="arrow-left" size={19} /><span>Nalaro Store</span></Link>
         <strong>Akun pembeli</strong>
-        <button type="button" className="buyer-signout" onClick={() => void signOut(requireFirebase())}><Icon name="logout" size={17} /> Keluar</button>
+        <button type="button" className="buyer-signout" disabled={signingOut} onClick={() => void logout()}><Icon name="logout" size={17} /> {signingOut ? "Keluar…" : "Keluar"}</button>
       </header>
       <main className="workspace-content buyer-content">
         <div className="buyer-hero">
@@ -211,11 +250,12 @@ function Account() {
           {([
             ["orders", "Pesanan", "bag"],
             ["chat", "Chat", "mail"],
+            ["notifications", "Notifikasi", "bell"],
             ["addresses", "Alamat", "map-pin"],
             ["profile", "Profil", "users"],
           ] as const).map(([key, name, icon]) => (
             <button type="button" key={key} aria-current={tab === key ? "page" : undefined}
-              className={tab === key ? "active" : ""} onClick={() => setTab(key)}>
+              className={(tab === key ? "active " : "") + (key === "notifications" ? "buyer-notifications-tab" : "")} onClick={() => setTab(key)}>
               <Icon name={icon} size={19} /><span>{name}</span>
             </button>
           ))}
@@ -227,6 +267,8 @@ function Account() {
         )}
         {tab === "chat" ? (
           <Conversations />
+        ) : tab === "notifications" ? (
+          <BuyerNotificationInbox />
         ) : tab === "orders" ? (
           <>
             <h2>Riwayat lintas toko</h2>
@@ -445,3 +487,42 @@ function Account() {
   );
 }
 
+
+
+function BuyerNotificationInbox() {
+  const [revision, setRevision] = useState(0), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const data = useData<{ notifications: { key:string;title:string;body:string;route:string;resource_id?:string;created_at:string;is_read:boolean }[]; unread:number }>("/api/push/inbox", revision);
+  async function markAll() {
+    const keys = data.value?.notifications.filter(n => !n.is_read).map(n => n.key) || [];
+    if (busy || !keys.length) return;
+    setBusy(true); setError("");
+    try {
+      await api("/api/push/inbox/read", "POST", { keys });
+      setRevision(v => v + 1);
+    } catch { setError("Belum dapat menandai notifikasi. Coba lagi."); }
+    finally { setBusy(false); }
+  }
+  return <section className="buyer-push-inbox" aria-label="Notifikasi akun pembeli">
+    <BrowserPushSettings />
+    <div className="seller-page-heading">
+      <div><h2>Notifikasi</h2><p>{data.value?.unread ? `${data.value.unread} belum dibaca` : "Pembaruan pesanan dan percakapanmu."}</p></div>
+      <div className="buyer-notification-buttons">
+        <button type="button" disabled={data.loading} onClick={() => setRevision(v => v + 1)}>Perbarui</button>
+        {!!data.value?.unread && <button type="button" className="button button-dark" disabled={busy} onClick={() => void markAll()}>{busy ? "Menyimpan…" : "Tandai semua dibaca"}</button>}
+      </div>
+    </div>
+    {(error || data.error) && <p role="alert" className="live-error">{error || data.error}</p>}
+    {data.loading && <p role="status">Memuat notifikasi…</p>}
+    {data.value && !data.value.notifications.length && <section className="work-section seller-empty-state"><Icon name="bell" size={24} /><strong>Belum ada notifikasi</strong><p>Kabar tentang pesanan dan chat akan muncul di sini.</p></section>}
+    <div className="seller-notification-list">
+      {data.value?.notifications.map(n => <Link
+        className={`work-section notification-row ${n.is_read ? "" : "unread"}`}
+        key={n.key} to={n.route === "chat" ? "/account?tab=chat" : "/account?tab=orders" +
+          (n.route === "orders" && validPushResourceId(n.resource_id) ? "&order=" + encodeURIComponent(n.resource_id) : "")}>
+        <span className="seller-notification-mark" aria-hidden="true"><Icon name="bell" size={17} /></span>
+        <span className="seller-notification-copy"><strong>{n.title}</strong><span>{n.body}</span><small>{new Date(n.created_at).toLocaleString("id-ID")}{n.is_read ? "" : " · Belum dibaca"}</small></span>
+        <Icon name="chevron-right" size={16} />
+      </Link>)}
+    </div>
+  </section>;
+}

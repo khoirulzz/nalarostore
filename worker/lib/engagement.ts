@@ -358,10 +358,17 @@ export async function engagementRoutes(
     }
     assert(request.method === "GET", 405, "Metode tidak tersedia.");
     const rows = await db.query(
-      `WITH events AS (
+      `WITH legacy AS (
       SELECT 'order:'||id::text AS key,'Pesanan baru' AS title,order_number AS body,'orders' AS route,created_at FROM orders WHERE store_id=$1 AND order_status='pending'
       UNION ALL SELECT 'chat:'||m.id::text,'Pesan pelanggan',c.customer_name,'chat',m.created_at FROM customer_conversations c JOIN LATERAL(SELECT id,created_at FROM customer_messages WHERE conversation_id=c.id AND sender_kind='buyer' AND created_at>COALESCE(c.seller_read_at,'epoch') ORDER BY created_at DESC LIMIT 1)m ON true WHERE c.store_id=$1
       UNION ALL SELECT 'stock:'||v.id::text||':'||(v.stock_qty-v.reserved_qty)::text,'Stok menipis',p.name||' · '||v.option_label,'inventory',p.updated_at FROM product_variants v JOIN products p ON p.id=v.product_id AND p.store_id=v.store_id JOIN store_settings ss ON ss.store_id=v.store_id WHERE v.store_id=$1 AND v.status='active' AND p.status='active' AND v.stock_qty-v.reserved_qty<=ss.low_stock_threshold
+    ), persisted AS (
+      SELECT DISTINCT ON (e.event_key) e.event_key AS key,e.title,e.body,e.route,e.created_at
+      FROM push_events e WHERE e.store_id=$1 AND e.audience='seller' AND
+      (e.route<>'billing' OR EXISTS(SELECT 1 FROM stores s JOIN merchant_memberships m ON m.merchant_id=s.merchant_id WHERE s.id=$1 AND m.user_id=$2 AND m.role IN ('owner','manager')))
+      ORDER BY e.event_key,e.created_at DESC,e.id DESC
+    ), events AS (
+      SELECT * FROM legacy UNION ALL SELECT p.* FROM persisted p WHERE NOT EXISTS(SELECT 1 FROM legacy l WHERE l.key=p.key)
     ) SELECT e.*,r.read_at IS NOT NULL AS is_read FROM events e LEFT JOIN seller_notification_receipts r ON r.notification_key=e.key AND r.store_id=$1 AND r.user_id=$2 ORDER BY e.created_at DESC LIMIT 100`,
       [sid, user!.id],
     );

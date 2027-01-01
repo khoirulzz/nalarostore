@@ -379,7 +379,7 @@ describe("database readiness", () => {
     expect(await response.json()).toMatchObject({
       database: "connected",
       liveCheckout: false,
-      schema: 10,
+      schema: 11,
     });
     expect(client.end).toHaveBeenCalledOnce();
   });

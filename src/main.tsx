@@ -1,3 +1,4 @@
+import { PushBootstrap } from "./components/PushBootstrap";
 import React, {
   createContext,
   useContext,
@@ -1633,6 +1634,7 @@ createRoot(document.getElementById("root")!).render(
         </main>
       }
     >
+      <PushBootstrap />
       <App />
     </Suspense>
   </React.StrictMode>,

@@ -1,0 +1,22 @@
+.browser-push-settings {
+  display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: start; gap: 14px;
+  margin: 0 0 20px; padding: 18px; border-radius: 12px;
+}
+.browser-push-icon {
+  width: 42px; height: 42px; display: grid; place-items: center; border-radius: 9px; color: #293c34; background: #ebf0ed;
+}
+.browser-push-copy h2 { font-size: 17px; line-height: 1.4; margin: 0 0 6px; letter-spacing: -.025em; }
+.browser-push-copy p { margin: 0 0 6px; font-size: 13px; line-height: 1.55; color: #616b65; overflow-wrap: anywhere; }
+.browser-push-copy .browser-push-state { font-weight: 700; color: #344b3e; }
+.browser-push-settings .button { min-height: 44px; font-size: 12px; padding: 0 14px; white-space: nowrap; }
+.buyer-account .buyer-primary-tabs:has(.buyer-notifications-tab) { grid-template-columns: repeat(5,minmax(0,1fr)); }
+.buyer-account .buyer-primary-tabs button strong { font-size: 10px; color: inherit; }
+.buyer-push-inbox .seller-notification-list { display: grid; gap: 8px; }
+.buyer-push-inbox .notification-row { padding: 14px; }
+.buyer-notification-buttons { display: flex; gap: 10px; flex-wrap: wrap; }
+.buyer-notification-buttons button { min-height: 44px; }
+@media(max-width:767px) {
+  .browser-push-settings { grid-template-columns: auto minmax(0,1fr); padding: 14px; gap: 10px; }
+  .browser-push-settings > button { grid-column: 1/-1; justify-content: center; }
+  .buyer-account .buyer-primary-tabs:has(.buyer-notifications-tab) button { font-size: 10px; }
+}
