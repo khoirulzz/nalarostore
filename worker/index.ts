@@ -16,6 +16,7 @@ import { body, hash } from "./lib/security";
 import { domainProof, verifyDomain } from "./lib/domains";
 import { upload } from "./lib/media";
 import { cleanup, deliverOutbox } from "./lib/jobs";
+import { scheduledJob } from "./lib/schedule";
 import { pushRoutes, pushEnabled, vapidKey, deliverPush, cleanupPush } from "./lib/push";
 import { operationRoutes } from "./lib/operations";
 import { storeHTML } from "./lib/seo";
@@ -448,14 +449,15 @@ const handler = {
     }
   },
   async scheduled(_event: ScheduledController, env: RuntimeEnv) {
-    if (_event.cron === "* * * * *" && !pushEnabled(env)) return;
+    const job = scheduledJob(_event, pushEnabled(env));
+    if (!job) return;
     if (!env.HYPERDRIVE) {
       console.error("inventory.expiry.unavailable", { reason: "missing_hyperdrive" });
       return;
     }
     const db = await connect(env.HYPERDRIVE.connectionString);
     try {
-      if (_event.cron === "* * * * *") {
+      if (job === "push") {
         await deliverPush(db, env);
         return;
       }
