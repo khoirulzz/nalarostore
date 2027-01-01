@@ -1,10 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Icon } from "../components/Icon";
-import {
-  onIdTokenChanged,
-  type User as FirebaseUser,
-} from "firebase/auth";
+import { onIdTokenChanged, type User as FirebaseUser } from "firebase/auth";
 import { auth, requireFirebase, signOutWithPush } from "../lib/firebase";
 import { RequireAuth } from "./Auth";
 import { api, useData, rupiah, label, type Order, type Item } from "./api";
@@ -39,7 +36,6 @@ export function CheckoutAccount({
   const user = useBuyerSession();
   return (
     <CheckoutIdentity
-      key={user?.uid || "guest"}
       user={user}
       onAddress={onAddress}
       onSignIn={onSignIn}
@@ -58,9 +54,6 @@ function CheckoutIdentity({
   onSignIn?: () => void;
   platform: boolean;
 }) {
-  const addresses = useData<{ addresses: Address[] }>(
-    platform && user?.emailVerified ? "/api/customer/addresses" : null,
-  );
   const accountURL = window.location.pathname.startsWith("/s/")
     ? "/account"
     : new URL(
@@ -80,7 +73,12 @@ function CheckoutIdentity({
           Login opsional. Kamu tetap bisa menyelesaikan pesanan sebagai tamu.
         </p>
         {onSignIn && platform ? (
-          <button type="button" data-focus-key="checkout-account" className="sf-text-button" onClick={onSignIn}>
+          <button
+            type="button"
+            data-focus-key="checkout-account"
+            className="sf-text-button"
+            onClick={onSignIn}
+          >
             {user ? "Kelola akun" : "Masuk / daftar"}
           </button>
         ) : (
@@ -95,39 +93,60 @@ function CheckoutIdentity({
           </p>
         )}
         {platform && user && (
-          <button type="button" onClick={() => void signOutWithPush(requireFirebase())}>
+          <button
+            type="button"
+            onClick={() => void signOutWithPush(requireFirebase())}
+          >
             Lanjut sebagai tamu
           </button>
         )}
-        {!!addresses.value?.addresses.length && (
-          <label>
-            Gunakan alamat tersimpan
-            <select
-              defaultValue=""
-              onChange={(e) => {
-                const a = addresses.value?.addresses.find(
-                  (a) => a.id === e.target.value,
-                );
-                if (a) onAddress(a);
-              }}
-            >
-              <option value="">Pilih alamat</option>
-              {addresses.value.addresses.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.label} · {a.recipient_name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        {addresses.error && (
-          <p role="alert">
-            Alamat tersimpan belum dapat dimuat. Kamu bisa mengisi alamat secara
-            manual.
-          </p>
+        {platform && user?.emailVerified && (
+          <CheckoutAddresses key={user.uid} onAddress={onAddress} />
         )}
       </div>
     </section>
+  );
+}
+// Keep the checkout sign-in button mounted while Firebase updates the user;
+// isolate address data by account so focus survives without stale addresses.
+function CheckoutAddresses({
+  onAddress,
+}: {
+  onAddress: (address: Address) => void;
+}) {
+  const addresses = useData<{ addresses: Address[] }>(
+    "/api/customer/addresses",
+  );
+  return (
+    <>
+      {!!addresses.value?.addresses.length && (
+        <label>
+          Gunakan alamat tersimpan
+          <select
+            defaultValue=""
+            onChange={(e) => {
+              const a = addresses.value?.addresses.find(
+                (a) => a.id === e.target.value,
+              );
+              if (a) onAddress(a);
+            }}
+          >
+            <option value="">Pilih alamat</option>
+            {addresses.value.addresses.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.label} · {a.recipient_name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {addresses.error && (
+        <p role="alert">
+          Alamat tersimpan belum dapat dimuat. Kamu bisa mengisi alamat secara
+          manual.
+        </p>
+      )}
+    </>
   );
 }
 export function BuyerAccount() {
