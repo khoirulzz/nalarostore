@@ -2570,7 +2570,7 @@ it("checks database connectivity independently from inventory schema readiness",
   expect(await probe.json()).toEqual({status:"ok",database:"connected"});
   const readiness = await request("/api/health");
   expect(readiness.status).toBe(200);
-  expect(readiness.body.schema).toBe(10);
+  expect(readiness.body.schema).toBe(11);
 });
 
 it("preserves SKU identity and stock across structured variant updates, and keeps catalog payloads compact", async () => {

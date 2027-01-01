@@ -35,7 +35,7 @@
     "EMAIL_FROM": "hello@nalaro.digital",
   },
   "secrets": { "required": ["TOKEN_SECRET"] },
-  "triggers": { "crons": ["*/10 * * * *"] },
+  "triggers": { "crons": ["*/10 * * * *", "* * * * *"] },
   "observability": { "enabled": true, "head_sampling_rate": 0.1 },
   // HYPERDRIVE uses caching disabled and verified Aiven TLS.
   // Add EMAIL only after Email Sending is activated.

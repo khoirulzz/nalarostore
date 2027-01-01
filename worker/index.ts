@@ -16,6 +16,7 @@ import { body, hash } from "./lib/security";
 import { domainProof, verifyDomain } from "./lib/domains";
 import { upload } from "./lib/media";
 import { cleanup, deliverOutbox } from "./lib/jobs";
+import { pushRoutes, pushEnabled, vapidKey, deliverPush, cleanupPush } from "./lib/push";
 import { operationRoutes } from "./lib/operations";
 import { storeHTML } from "./lib/seo";
 import { pagesResponse } from "./lib/pages";
@@ -34,6 +35,9 @@ export type RuntimeEnv = Env & {
   FIREBASE_PROJECT_ID?: string;
   FIREBASE_API_KEY?: string;
   FIREBASE_AUTH_EMULATOR_HOST?: string;
+  FCM_ENABLED?: string;
+  FCM_SERVICE_ACCOUNT_JSON?: string;
+  FCM_WEB_VAPID_KEY?: string;
 };
 function isPlatform(host: string, env: RuntimeEnv) {
   return (
@@ -78,11 +82,12 @@ export async function handleAPI(
     await db.query("SELECT category_icons,banners,theme_options FROM store_settings LIMIT 0");
     await db.query("SELECT variant_groups FROM products LIMIT 0");
     await db.query("SELECT option_ids,retired_at FROM product_variants LIMIT 0");
+    await db.query("SELECT installation_id FROM push_devices LIMIT 0");
     return json({
       status: "ok",
       phase: "1-3",
       database: "connected",
-      schema: 10,
+      schema: 11,
       liveCheckout: env.ENABLE_LIVE_CHECKOUT === "true",
     });
   }
@@ -100,7 +105,9 @@ export async function handleAPI(
       customerChat: true,
       productChatAttachments: true,
       dailySalesPagination: true,
-      notifications: "foreground",
+      notifications: pushEnabled(env) ? "push" : "foreground",
+      pushNotifications: pushEnabled(env),
+      pushVapidKey: vapidKey(env),
     });
   const newChat = path.match(
     /^\/api\/public\/(?:stores\/([a-z0-9-]+)|store)\/conversations$/,
@@ -283,6 +290,8 @@ export async function handleAPI(
   }
   assert(platform, 404, "Halaman tidak ditemukan.");
   const user = await identity(db, request, env);
+  const push = await pushRoutes(db, request, user, env);
+  if (push) return push;
   const workspace = await adminWorkspace(db, request, user);
   if (workspace) return workspace;
   const auth = await authRoutes(db, request, env, user, path);
@@ -439,17 +448,23 @@ const handler = {
     }
   },
   async scheduled(_event: ScheduledController, env: RuntimeEnv) {
+    if (_event.cron === "* * * * *" && !pushEnabled(env)) return;
     if (!env.HYPERDRIVE) {
       console.error("inventory.expiry.unavailable", { reason: "missing_hyperdrive" });
       return;
     }
     const db = await connect(env.HYPERDRIVE.connectionString);
     try {
+      if (_event.cron === "* * * * *") {
+        await deliverPush(db, env);
+        return;
+      }
       const released = await expireReservations(db);
       console.info("inventory.expiry.completed", { released, scheduledTime: _event.scheduledTime });
       await billingCycle(db);
       await deliverOutbox(db, env.EMAIL, env.EMAIL_FROM);
       await cleanup(db);
+      await cleanupPush(db);
       await deleteStoreMedia(db, env.MEDIA);
     } finally {
       await db.client.end();
@@ -472,7 +487,7 @@ export default {
     if ((headers.get("content-type") || "").includes("text/html")) {
       headers.set(
         "content-security-policy",
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; frame-src https://nalarostore.firebaseapp.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firebaseinstallations.googleapis.com https://fcmregistrations.googleapis.com; frame-src https://nalarostore.firebaseapp.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
       );
       const path = new URL(request.url).pathname;
       if (
