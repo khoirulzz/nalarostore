@@ -240,6 +240,14 @@ are returned. HEAD has no body. Use a 5-minute or longer monitoring interval.
 This probe is for database connectivity; it does not check schema compatibility
 or guarantee that a hosting provider considers the database active.
 
+Use `https://nalaro.store/health` for a lightweight UptimeRobot or cron probe:
+GET and HEAD issue one read-only `SELECT 1` through the existing Hyperdrive
+binding. The response is non-cacheable and returns HTTP 200 only if the query
+succeeds, HTTP 503 on connection/query failure. No authentication or secrets
+are returned. HEAD has no body. Use a 5-minute or longer monitoring interval.
+This probe is for database connectivity; it does not check schema compatibility
+or guarantee that a hosting provider considers the database active.
+
 The admin can approve a selected store for six **calendar months** of UMKM access
 using `Aktifkan UMKM 6 bulan`. The existing 0–90 day pilot control remains available
 for shorter pilots and revocation (0). Approval remains manual and records the
