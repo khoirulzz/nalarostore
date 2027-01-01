@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS push_devices (
  created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS push_devices_user ON push_devices(user_id,platform);
+CREATE INDEX IF NOT EXISTS push_devices_seen ON push_devices(last_seen_at);
 CREATE TABLE IF NOT EXISTS push_events (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  event_key text NOT NULL,
@@ -23,6 +24,7 @@ CREATE TABLE IF NOT EXISTS push_events (
  CHECK ((audience='buyer')=(recipient_user_id IS NOT NULL))
 );
 CREATE INDEX IF NOT EXISTS push_events_store ON push_events(store_id,audience,created_at DESC);
+CREATE INDEX IF NOT EXISTS push_events_retention ON push_events(created_at);
 CREATE INDEX IF NOT EXISTS push_events_buyer ON push_events(recipient_user_id,created_at DESC) WHERE audience='buyer';
 CREATE TABLE IF NOT EXISTS push_deliveries (
  event_id uuid NOT NULL REFERENCES push_events(id) ON DELETE CASCADE,
@@ -34,6 +36,7 @@ CREATE TABLE IF NOT EXISTS push_deliveries (
  PRIMARY KEY(event_id,installation_id)
 );
 CREATE INDEX IF NOT EXISTS push_deliveries_due ON push_deliveries(next_attempt_at) WHERE status IN ('pending','processing');
+CREATE INDEX IF NOT EXISTS push_deliveries_device ON push_deliveries(installation_id);
 CREATE TABLE IF NOT EXISTS buyer_notification_receipts (
  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
  event_id uuid NOT NULL REFERENCES push_events(id) ON DELETE CASCADE,

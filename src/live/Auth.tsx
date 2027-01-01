@@ -18,7 +18,6 @@ import {
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
-  signOut,
   updatePassword,
   validatePassword,
   verifyPasswordResetCode,
@@ -33,6 +32,8 @@ import {
   firebaseEmulated,
   passwordRules,
   requireFirebase,
+  preparePushIdentityChange,
+  signOutWithPush,
 } from "../lib/firebase";
 import { StoreDialog } from "./storefront/Commerce";
 import { LampLoginFrame } from "./LampLogin";
@@ -210,8 +211,10 @@ async function passwordAccount(
   const a = requireFirebase();
   if (register) {
     await checkPassword(password);
+    if (a.currentUser) await preparePushIdentityChange();
     return (await createUserWithEmailAndPassword(a, email, password)).user;
   }
+  if (a.currentUser) await preparePushIdentityChange();
   return (await signInWithEmailAndPassword(a, email, password)).user;
 }
 export function Auth({
@@ -563,7 +566,7 @@ export function AuthDrawer({ close }: { close: () => void }) {
         disabled={busy}
         onClick={() => {
           if (user && !user.emailVerified)
-            void signOut(requireFirebase())
+            void signOutWithPush(requireFirebase())
               .then(close)
               .catch((e) => setError(authError(e)));
           else close();
@@ -930,8 +933,9 @@ export function AccountSecurity() {
         u,
         EmailAuthProvider.credential(u.email, current),
       );
+      await preparePushIdentityChange();
       await updatePassword(u, password);
-      await signOut(a);
+      await signOutWithPush(a);
       navigate("/login");
     } catch (e) {
       setError(authError(e));
@@ -1028,7 +1032,7 @@ export function RequireAuth({
         <h1>Akses akun belum tersedia.</h1>
         <p role="alert">{error}</p>
         <button onClick={() => setRevision((r) => r + 1)}>Coba lagi</button>
-        <button onClick={() => void signOut(requireFirebase())}>
+        <button onClick={() => void signOutWithPush(requireFirebase())}>
           Masuk kembali
         </button>
       </main>

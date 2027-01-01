@@ -3,6 +3,8 @@ import { Link } from "react-router-dom";
 import { api, useData, rupiah, type Product } from "./api";
 import { auth } from "../lib/firebase";
 import { Icon } from "../components/Icon";
+import { pushInvalidateEvent, pushInvalidates, pushRoutes, parsePushEvent } from "../lib/push-contract";
+import { BrowserPushSettings } from "./PushSettings";
 
 type Conversation = {
   id: string;
@@ -39,6 +41,16 @@ function usePoll<T>(
     [loadedPath, setLoadedPath] = useState<string | null>(null),
     [error, setError] = useState("");
   const encoded = JSON.stringify(headers);
+  const [pushRevision, setPushRevision] = useState(0);
+  useEffect(() => {
+    if (!path) return;
+    const listener = (event: Event) => {
+      const detail = parsePushEvent((event as CustomEvent).detail);
+      if (detail && pushInvalidates(path, detail)) setPushRevision(r => r + 1);
+    };
+    window.addEventListener(pushInvalidateEvent, listener);
+    return () => window.removeEventListener(pushInvalidateEvent, listener);
+  }, [path]);
   useEffect(() => {
     let active = true,
       timer: ReturnType<typeof setTimeout>;
@@ -69,7 +81,7 @@ function usePoll<T>(
       active = false;
       clearTimeout(timer);
     };
-  }, [path, encoded, revision, interval]);
+  }, [path, encoded, revision, interval, pushRevision]);
   return { value: loadedPath === path ? value : null, error };
 }
 export function ResponsibleProfile({ sid }: { sid: string }) {
@@ -673,6 +685,7 @@ export function Notifications({ sid }: { sid: string }) {
           <span className="seller-all-read"><Icon name="check" size={16} /> Semua dibaca</span>
         ) : null}
       </div>
+      {!context && <BrowserPushSettings />}
       {(error || data.error) && <p role="alert" className="live-error">{error || data.error}</p>}
       {data.value && !notifications.length ? (
         <section className="work-section seller-empty-state">
@@ -686,7 +699,8 @@ export function Notifications({ sid }: { sid: string }) {
             <Link
               className={`work-section notification-row ${n.is_read ? "" : "unread"}`}
               key={n.key}
-              to={"/app/" + n.route + (context ? "?adminStore=" + context : "")}
+              to={"/app/" + ((pushRoutes as readonly string[]).includes(n.route) ? n.route : "notifications") +
+                (context ? "?adminStore=" + encodeURIComponent(context) : "?store=" + encodeURIComponent(sid))}
             >
               <span className="seller-notification-mark" aria-hidden="true"><Icon name="bell" size={17} /></span>
               <span className="seller-notification-copy">

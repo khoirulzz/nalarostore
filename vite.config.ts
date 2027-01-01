@@ -28,6 +28,9 @@ export default defineConfig(({ command, mode }) => {
   return {
     plugins: [react()],
     server: { port: 5173 },
+    // Vite bundles the modular SDK as a classic worker at Firebase's stable
+    // root path. No third-party CDN script or broader SW cache is needed.
+    worker: { format: "iife", rollupOptions: { output: { entryFileNames: "firebase-messaging-sw.js" } } },
     build: { target: "es2022", outDir: "dist" },
   };
 });

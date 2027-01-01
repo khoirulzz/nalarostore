@@ -1,5 +1,6 @@
 import type { VariantGroup } from "../../shared/variants";
 import { useEffect, useMemo, useState } from "react";
+import { pushInvalidates, pushInvalidateEvent, parsePushEvent } from "../lib/push-contract";
 export class APIError extends Error {
   constructor(
     message: string,
@@ -16,7 +17,7 @@ export async function api<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   const needsAuth =
-    /^\/api\/(merchant|admin|auth|customer)\//.test(path) ||
+    /^\/api\/(merchant|admin|auth|customer|push)\//.test(path) ||
     /\/(checkout|conversations)(?:$|\?)/.test(path) ||
     path.startsWith("/api/public/chat/");
   const firebase = needsAuth ? await import("../lib/firebase") : null;
@@ -94,7 +95,17 @@ export function useData<T>(path: string | null, revision = 0) {
   // Request identity changes immediately during render. An error from a previous
   // filter, tab, tenant, or retry must not briefly appear on a new request.
   const resource = useMemo(() => ({ path }), [path]);
-  const request = useMemo(() => ({ resource, revision }), [resource, revision]);
+  const [pushRevision, setPushRevision] = useState(0);
+  useEffect(() => {
+    if (!path) return;
+    const listener = (message: Event) => {
+      const detail = parsePushEvent((message as CustomEvent).detail);
+      if (detail && pushInvalidates(path, detail)) setPushRevision(v => v + 1);
+    };
+    window.addEventListener(pushInvalidateEvent, listener);
+    return () => window.removeEventListener(pushInvalidateEvent, listener);
+  }, [path]);
+  const request = useMemo(() => ({ resource, revision, pushRevision }), [resource, revision, pushRevision]);
   const [loaded, setLoaded] = useState<{
     resource: typeof resource;
     value: T;

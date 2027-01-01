@@ -1,6 +1,7 @@
 import { beforeAll, afterAll, describe, it, expect, vi } from "vitest";
-import { startDB, newTestConnection } from "../scripts/test-db";
-import type { DB } from "../worker/lib/db";
+import { PGlite } from "@electric-sql/pglite";
+import { readdir, readFile } from "node:fs/promises";
+import { DB } from "../worker/lib/db";
 import {
   pushRoutes,
   deliverPush,
@@ -11,7 +12,7 @@ import {
 } from "../worker/lib/push";
 import type { Identity } from "../worker/lib/auth";
 import { HttpError } from "../worker/lib/security";
-let pg: Awaited<ReturnType<typeof startDB>>, db: DB;
+let pg: PGlite, db: DB;
 const newId = () => crypto.randomUUID();
 const seller: Identity = {
   id: newId(),
@@ -105,8 +106,22 @@ async function makeOrder(
   return id;
 }
 beforeAll(async () => {
-  pg = await startDB();
-  db = await newTestConnection();
+  // Independent disposable PGlite even in CI; integration.test.ts already owns the PostgreSQL service.
+  pg = new PGlite();
+  await pg.waitReady;
+  db = new DB({
+    query: async (sql, values) =>
+      values.length
+        ? pg.query(sql, values)
+        : (await pg.exec(sql)).at(-1) || { rows: [] },
+    end: async () => {},
+  });
+  for (const file of (await readdir(new URL("../db/", import.meta.url)))
+    .filter((f) => f.endsWith(".sql") && f < "0011")
+    .sort())
+    await pg.exec(
+      await readFile(new URL("../db/" + file, import.meta.url), "utf8"),
+    );
   for (const u of [seller, buyer, other])
     await db.query(
       "INSERT INTO users(id,email,email_verified_at) VALUES($1,$2,now())",
@@ -138,10 +153,26 @@ beforeAll(async () => {
     "INSERT INTO product_variants(id,store_id,product_id,sku,stock_qty) VALUES($1,$2,$3,'TEST',10)",
     [variant, store, product],
   );
+  // Existing schema-10 order remains unchanged; no migration-time replay.
+  const oldOrder = await makeOrder(store, newId(), null);
+  await pg.exec(
+    await readFile(
+      new URL("../db/0011_push_notifications.sql", import.meta.url),
+      "utf8",
+    ),
+  );
+  expect(
+    (
+      await db.query("SELECT customer_name,total_idr FROM orders WHERE id=$1", [
+        oldOrder,
+      ])
+    )[0].customer_name,
+  ).toBe("PRIVATE NAME");
+  expect(await db.query("SELECT id FROM push_events")).toHaveLength(0);
 });
 afterAll(async () => {
   await db?.client.end();
-  await pg?.stop();
+  await pg?.close();
 });
 describe("FCM transactional queue", () => {
   it("fails closed and authorizes registration, encrypts token, prevents cross-account takeover", async () => {
@@ -285,6 +316,50 @@ describe("FCM transactional queue", () => {
         ])
       ).length,
     ).toBe(0);
+  });
+  it("retries a transient provider error without duplicating a successful device delivery", async () => {
+    const retryInstallation = newId();
+    const retryToken = "retry-device-token-fixture1234567890";
+    expect((await add(other, retryInstallation, retryToken)).status).toBe(200);
+    const oid = await makeOrder(store2, newId(), null);
+    let calls = 0;
+    expect(
+      await deliverPush(db, env, async () => {
+        calls++;
+        return "retry";
+      }),
+    ).toBe(0);
+    const [queued] = await db.query(
+      "SELECT d.* FROM push_deliveries d JOIN push_events e ON e.id=d.event_id WHERE e.resource_id=$1 AND d.installation_id=$2",
+      [oid, retryInstallation],
+    );
+    expect(queued.status).toBe("pending");
+    expect(queued.attempts).toBe(1);
+    expect(
+      await deliverPush(db, env, async () => {
+        calls++;
+        return "sent";
+      }),
+    ).toBe(0);
+    expect(calls).toBe(1);
+    await db.query(
+      "UPDATE push_deliveries SET next_attempt_at=now()-interval '1 second' WHERE event_id=$1 AND installation_id=$2",
+      [queued.event_id, retryInstallation],
+    );
+    expect(
+      await deliverPush(db, env, async (token) => {
+        expect(token).toBe(retryToken);
+        calls++;
+        return "sent";
+      }),
+    ).toBe(1);
+    expect(
+      await deliverPush(db, env, async () => {
+        calls++;
+        return "sent";
+      }),
+    ).toBe(0);
+    expect(calls).toBe(2);
   });
   it("rollback never leaks events", async () => {
     const order = newId();

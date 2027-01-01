@@ -8,8 +8,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Icon, type IconName } from "../components/Icon";
 import { RequireAuth, AccountSecurity } from "./Auth";
-import { requireFirebase } from "../lib/firebase";
-import { signOut } from "firebase/auth";
+import { requireFirebase, signOutWithPush } from "../lib/firebase";
 import { Customers, Analytics, ExportButton } from "./Operations";
 import {
   ResponsibleProfile,
@@ -247,7 +246,7 @@ export function Workspace() {
         <button
           className="logout"
           onClick={() =>
-            signOut(requireFirebase()).then(() => navigate("/login"))
+            signOutWithPush(requireFirebase()).then(() => navigate("/login"))
           }
         >
           <Icon name="logout" size={18} />

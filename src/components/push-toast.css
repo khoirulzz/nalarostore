@@ -1,0 +1,12 @@
+.nalaro-push-toast {
+  position:fixed; inset:12px 12px auto auto; z-index:1100; display:flex; align-items:center; gap:10px;
+  width:min(360px,calc(100% - 24px)); padding:12px; border:1px solid #dfe7df; border-radius:12px;
+  background:#fff; color:#26382d; box-shadow:0 8px 28px #15261a20;
+}
+.nalaro-push-toast > div { flex:1; min-width:0; }
+.nalaro-push-toast strong,.nalaro-push-toast small { display:block; line-height:1.4; overflow-wrap:anywhere; }
+.nalaro-push-toast strong { font-size:13px; }
+.nalaro-push-toast small { font-size:11px; color:#657168; }
+.nalaro-push-toast a,.nalaro-push-toast button { min-height:44px; display:grid; place-items:center; }
+.nalaro-push-toast a { font-size:13px; font-weight:700; padding:0 6px; text-decoration:underline; }
+.nalaro-push-toast button { flex-shrink:0; min-width:44px; background:#f3f5f2; color:inherit; border:0; border-radius:8px; font-size:22px; }
